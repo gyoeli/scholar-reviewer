@@ -26,6 +26,7 @@ try:
 except ImportError:  # Windows
     fcntl = None
     import msvcrt
+import getpass
 import html
 import imaplib
 import json
@@ -34,6 +35,7 @@ import os
 import random
 import re
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -56,29 +58,113 @@ LOCK_PATH = DB_PATH + '.lock'
 STATUSES = ('Interested', 'Maybe', 'Not interested')
 
 
-# ───────────────────────── config ─────────────────────────
+# ───────────────────────── config & macOS Keychain ─────────────────────────
+
+KEYCHAIN_SERVICE = 'scholar-reviewer'
+
+
+def keychain_get(account, service=KEYCHAIN_SERVICE):
+    if sys.platform != 'darwin':
+        return ''
+    try:
+        r = subprocess.run(
+            ['/usr/bin/security', 'find-generic-password', '-s', service, '-a', account, '-w'],
+            capture_output=True, text=True, timeout=5,
+        )
+        return r.stdout.strip() if r.returncode == 0 else ''
+    except Exception:
+        return ''
+
+
+def keychain_set(account, secret, service=KEYCHAIN_SERVICE):
+    if sys.platform != 'darwin':
+        raise RuntimeError('macOS Keychain is only available on macOS')
+    r = subprocess.run(
+        ['/usr/bin/security', 'add-generic-password', '-U', '-s', service, '-a', account, '-w', secret],
+        capture_output=True, text=True, timeout=10,
+    )
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout or 'Failed to save to macOS Keychain').strip())
+
+
+def keychain_delete(account, service=KEYCHAIN_SERVICE):
+    if sys.platform != 'darwin':
+        raise RuntimeError('macOS Keychain is only available on macOS')
+    subprocess.run(
+        ['/usr/bin/security', 'delete-generic-password', '-s', service, '-a', account],
+        capture_output=True, text=True, timeout=10,
+    )
+
+
+def _resolve_secret(env_name, ini_value, keychain_account):
+    ev = (os.environ.get(env_name) or '').strip()
+    if ev:
+        return ev, 'env:' + env_name
+    iv = (ini_value or '').strip()
+    if iv.lower().startswith('keychain:'):
+        acct = iv.split(':', 1)[1].strip() or keychain_account
+        val = keychain_get(acct)
+        return val, ('macOS Keychain (%s)' % acct) if val else 'missing (macOS Keychain)'
+    if iv:
+        return iv, 'config.ini'
+    val = keychain_get(keychain_account)
+    if val:
+        return val, 'macOS Keychain (%s)' % keychain_account
+    return '', 'not set'
+
+
+def _blank_ini_key(section, key):
+    if not os.path.isfile(CONFIG_PATH):
+        return False
+    with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
+        lines = f.readlines()
+    in_sec = False
+    changed = False
+    out = []
+    for line in lines:
+        s = line.strip()
+        if s.startswith('[') and s.endswith(']'):
+            in_sec = (s[1:-1].strip().lower() == section.lower())
+        elif in_sec and re.match(r'^' + re.escape(key) + r'\s*=', s, re.I):
+            out.append('%s =\n' % key)
+            changed = True
+            continue
+        out.append(line)
+    if changed:
+        with open(CONFIG_PATH, 'w', encoding='utf-8') as f:
+            f.writelines(out)
+        try:
+            os.chmod(CONFIG_PATH, 0o600)
+        except OSError:
+            pass
+    return changed
+
 
 def load_config():
     cp = configparser.ConfigParser()
     cp.read_dict({
         'gmail': {'user': '', 'app_password': '', 'host': 'imap.gmail.com'},
-        'scan': {'sender': 'scholaralerts-noreply@google.com', 'archive': 'true', 'auto': 'true',
+        'scan': {'sender': 'scholaralerts-noreply@google.com', 'auto': 'true',
                  'daily_time': '07:00'},
         'abstracts': {'contact_email': '', 'openalex_api_key': ''},
         'review': {'port': '8766'},
     })
     cp.read(CONFIG_PATH, encoding='utf-8-sig')  # utf-8-sig: Windows Notepad may add a BOM
+    app_pw_raw, app_pw_src = _resolve_secret('SCHOLAR_APP_PASSWORD', cp['gmail']['app_password'], 'gmail_app_password')
+    oa_key, oa_src = _resolve_secret('SCHOLAR_OPENALEX_KEY', cp['abstracts']['openalex_api_key'], 'openalex_api_key')
     return {
         'user': os.environ.get('SCHOLAR_GMAIL_USER') or cp['gmail']['user'].strip(),
         # Gmail app password (myaccount.google.com/apppasswords): read mail over IMAP, no weekly re-login.
-        'app_password': re.sub(r'\s+', '', os.environ.get('SCHOLAR_APP_PASSWORD') or cp['gmail']['app_password']),
+        'app_password': re.sub(r'\s+', '', app_pw_raw),
+        'app_password_source': app_pw_src,
         'host': cp['gmail']['host'].strip(),
         'sender': cp['scan']['sender'].strip().lower(),
         'archive': False,
         'auto': cp['scan'].getboolean('auto'),
         'daily_time': cp['scan']['daily_time'].strip(),
         'contact_email': cp['abstracts']['contact_email'].strip(),
-        'openalex_key': os.environ.get('SCHOLAR_OPENALEX_KEY') or cp['abstracts']['openalex_api_key'].strip(),
+        'openalex_key': oa_key,
+        'openalex_key_source': oa_src,
         'port': cp['review'].getint('port'),
     }
 
@@ -119,7 +205,10 @@ def query_param(url, name):
 
 
 def arxiv_id(s):
-    m = re.search(r'(?:arxiv:|arxiv\.org/(?:abs|pdf|html)/)(\d{4}\.\d{4,5})', str(s or ''), re.I)
+    m = re.search(
+        r'(?:arxiv[:/]|arxiv\.org/(?:abs|pdf|html)/|10\.48550/arxiv\.)(\d{4}\.\d{4,5}|[a-z-]+/\d{7})(?:v\d+)?',
+        str(s or ''), re.I,
+    )
     return m.group(1) if m else ''
 
 
@@ -755,6 +844,28 @@ def fetch_openalex_doi(doi, contact='', key=''):
     return {'abstract': text, 'source': 'OpenAlex (DOI)'} if len(text) > 80 else None
 
 
+def title_tokens(s):
+    s = unicodedata.normalize('NFKD', str(s or '').lower())
+    s = ''.join(c for c in s if not unicodedata.combining(c))
+    return set(re.findall(r'[a-z0-9]{2,}', s))
+
+
+def title_matches(a, b):
+    na, nb = norm(a), norm(b)
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    shorter, longer = (na, nb) if len(na) <= len(nb) else (nb, na)
+    if len(shorter) >= 24 and longer.startswith(shorter):
+        return True
+    ta, tb = title_tokens(a), title_tokens(b)
+    if len(ta) >= 3 and len(tb) >= 3:
+        if len(ta & tb) / len(ta | tb) >= 0.85:
+            return True
+    return False
+
+
 def fetch_openalex_title(title, contact='', key=''):
     url = 'https://api.openalex.org/works?search=' + urllib.parse.quote(title) + '&per-page=5'
     if contact:
@@ -762,74 +873,119 @@ def fetch_openalex_title(title, contact='', key=''):
     code, body = http_get(url, contact=contact, headers=openalex_headers(key))
     if code != 200:
         raise RuntimeError('OpenAlex HTTP %s' % code)
-    for w in json.loads(body).get('results') or []:
-        if norm(w.get('display_name') or w.get('title')) != norm(title):
+    results = json.loads(body).get('results') or []
+    for exact in (True, False):
+        for w in results:
+            cand = w.get('display_name') or w.get('title')
+            if exact and norm(cand) != norm(title):
+                continue
+            if not exact and not title_matches(cand, title):
+                continue
+            text = openalex_abstract(w)
+            if len(text) > 80:
+                return {'abstract': text, 'source': 'OpenAlex'}
+    return None
+
+
+def fetch_crossref_doi(doi, contact=''):
+    url = 'https://api.crossref.org/works/' + urllib.parse.quote(doi, safe='/')
+    if contact:
+        url += '?mailto=' + urllib.parse.quote(contact)
+    code, body = http_get(url, contact=contact)
+    if code == 404:
+        return None
+    if code != 200:
+        raise RuntimeError('Crossref HTTP %s' % code)
+    msg = (json.loads(body) or {}).get('message') or {}
+    text = clean_abstract(msg.get('abstract') or '')
+    return {'abstract': text, 'source': 'Crossref (DOI)'} if len(text) > 80 else None
+
+
+def fetch_crossref_title(title, contact=''):
+    url = 'https://api.crossref.org/works?query.title=' + urllib.parse.quote(title) + '&rows=3'
+    if contact:
+        url += '&mailto=' + urllib.parse.quote(contact)
+    code, body = http_get(url, contact=contact)
+    if code != 200:
+        raise RuntimeError('Crossref HTTP %s' % code)
+    items = ((json.loads(body) or {}).get('message') or {}).get('items') or []
+    for it in items:
+        cand = ' '.join(it.get('title') or [])
+        if not title_matches(cand, title):
             continue
-        text = openalex_abstract(w)
+        text = clean_abstract(it.get('abstract') or '')
         if len(text) > 80:
-            return {'abstract': text, 'source': 'OpenAlex'}
+            return {'abstract': text, 'source': 'Crossref'}
     return None
 
 
 def run_abstracts(cfg, progress=None, include_unavailable=False):
-    """Fetch abstracts for papers that are Pending (or Retry later). arXiv first, then OpenAlex by DOI, then by title."""
+    """Fetch abstracts for papers that are Pending (or Retry later). arXiv -> OpenAlex -> Crossref."""
     with JobLock():
         conn = db()
-        statuses = ['Pending', 'Retry later'] + (['Not available'] if include_unavailable else [])
-        rows = conn.execute('SELECT paper_id,canonical_key,title,url,publication FROM papers WHERE abstract_status '
-                            'IN (%s) ORDER BY paper_id' % ','.join('?' * len(statuses)), statuses).fetchall()
-        st = {'total': len(rows), 'done': 0, 'completed': 0, 'unavailable': 0, 'errors': 0}
         try:
-            st['fullTitles'] = resolve_cited_titles(cfg, conn)
-        except Exception as e:  # e.g. OpenAlex limit reached: titles stay short until next time
-            log_error(conn, 'cited_titles', 'abstract', e)
-        if progress:
-            progress(st)
-        contact = cfg['contact_email']
-        key = cfg.get('openalex_key', '')
-        for r in rows:
-            joined = ' '.join([r['canonical_key'], r['url'], r['publication']])
+            statuses = ['Pending', 'Retry later'] + (['Not available'] if include_unavailable else [])
+            rows = conn.execute('SELECT paper_id,canonical_key,title,url,publication FROM papers WHERE abstract_status '
+                                'IN (%s) ORDER BY paper_id' % ','.join('?' * len(statuses)), statuses).fetchall()
+            st = {'total': len(rows), 'done': 0, 'completed': 0, 'unavailable': 0, 'errors': 0}
             try:
-                result = None
-                aid, d = arxiv_id(joined), doi_of(joined)
-                if aid:
-                    time.sleep(3)  # arXiv asks for ≥3 s between API calls
-                    result = fetch_arxiv(aid, contact)
-                if not result and d:
-                    time.sleep(0.2)
-                    result = fetch_openalex_doi(d, contact, key)
-                if not result:
-                    time.sleep(0.2)
-                    result = fetch_openalex_title(r['title'], contact, key)
-                with conn:
-                    if result:
-                        conn.execute("UPDATE papers SET abstract=?,abstract_source=?,abstract_status='Complete' "
-                                     "WHERE paper_id=?", (result['abstract'], result['source'], r['paper_id']))
-                        st['completed'] += 1
-                    else:
-                        conn.execute("UPDATE papers SET abstract_status='Not available' WHERE paper_id=?",
-                                     (r['paper_id'],))
-                        st['unavailable'] += 1
-            except RateLimited as e:
-                # The source is still refusing after waiting (or asked us to come back much later).
-                # Leave this and the remaining papers as they are, so the next run picks them up.
-                log_error(conn, r['paper_id'], 'abstract', e)
-                st['stopped'] = str(e)
-                if 'openalex' in st['stopped'] and not key:
-                    st['stopped'] += ('. OpenAlex needs a free API key (https://help.openalex.org/api/authentication): '
-                                      'add openalex_api_key = YOUR_KEY under [abstracts] in config.ini')
-                if progress:
-                    progress(st)
-                break
-            except Exception as e:
-                with conn:
-                    conn.execute("UPDATE papers SET abstract_status='Retry later' WHERE paper_id=?", (r['paper_id'],))
-                log_error(conn, r['paper_id'], 'abstract', e)
-                st['errors'] += 1
-            st['done'] += 1
+                st['fullTitles'] = resolve_cited_titles(cfg, conn)
+            except Exception as e:  # e.g. OpenAlex limit reached: titles stay short until next time
+                log_error(conn, 'cited_titles', 'abstract', e)
             if progress:
                 progress(st)
-        return st
+            contact = cfg['contact_email']
+            key = cfg.get('openalex_key', '')
+            for r in rows:
+                aliases = [a[0] for a in conn.execute('SELECT alias FROM aliases WHERE paper_id=?', (r['paper_id'],))]
+                joined = ' '.join([r['canonical_key'], r['url'], r['publication']] + aliases)
+                try:
+                    result = None
+                    aid, d = arxiv_id(joined), doi_of(joined)
+                    if aid:
+                        time.sleep(3)  # arXiv asks for >=3 s between API calls
+                        result = fetch_arxiv(aid, contact)
+                    if not result and d:
+                        time.sleep(0.2)
+                        result = fetch_openalex_doi(d, contact, key)
+                    if not result:
+                        time.sleep(0.2)
+                        result = fetch_openalex_title(r['title'], contact, key)
+                    if not result and d:
+                        time.sleep(0.2)
+                        result = fetch_crossref_doi(d, contact)
+                    if not result:
+                        time.sleep(0.2)
+                        result = fetch_crossref_title(r['title'], contact)
+                    with conn:
+                        if result:
+                            conn.execute("UPDATE papers SET abstract=?,abstract_source=?,abstract_status='Complete' "
+                                         "WHERE paper_id=?", (result['abstract'], result['source'], r['paper_id']))
+                            st['completed'] += 1
+                        else:
+                            conn.execute("UPDATE papers SET abstract_status='Not available' WHERE paper_id=?",
+                                         (r['paper_id'],))
+                            st['unavailable'] += 1
+                except RateLimited as e:
+                    log_error(conn, r['paper_id'], 'abstract', e)
+                    st['stopped'] = str(e)
+                    if 'openalex' in st['stopped'] and not key:
+                        st['stopped'] += ('. OpenAlex needs a free API key (https://help.openalex.org/api/authentication): '
+                                          'add openalex_api_key = YOUR_KEY under [abstracts] in config.ini')
+                    if progress:
+                        progress(st)
+                    break
+                except Exception as e:
+                    with conn:
+                        conn.execute("UPDATE papers SET abstract_status='Retry later' WHERE paper_id=?", (r['paper_id'],))
+                    log_error(conn, r['paper_id'], 'abstract', e)
+                    st['errors'] += 1
+                st['done'] += 1
+                if progress:
+                    progress(st)
+            return st
+        finally:
+            conn.close()
 
 
 # ───────────────────────── followed researchers (OpenAlex) ─────────────────────────
@@ -891,6 +1047,8 @@ SHORTCUT_ACTIONS = [
     ('back', 'Back (previous paper)', ['KeyR', 'ArrowLeft']),
     ('forward', 'Forward (next paper)', ['KeyF', 'ArrowRight']),
     ('open', 'Open the paper', ['KeyE', 'KeyO']),
+    ('pdf', 'Open arXiv PDF', ['KeyP']),
+    ('undo', 'Undo last decision', ['KeyU', 'KeyZ']),
     ('abstract', 'Show / hide the full abstract', ['KeyA']),
     ('mentions', 'Show / hide Scholar mentions', ['KeyM']),
     ('theme', 'Dark / light mode', ['KeyL']),
@@ -1308,44 +1466,72 @@ def first_posted(conn):
     return out
 
 
+def paper_aliases_map(conn):
+    out = {}
+    for pid, alias in conn.execute('SELECT paper_id, alias FROM aliases'):
+        out.setdefault(pid, []).append(alias)
+    return out
+
+
+def extract_ids(row, aliases=None):
+    joined = ' '.join([str(row['canonical_key'] or ''), str(row['url'] or ''), str(row['publication'] or '')] + (aliases or []))
+    aid = arxiv_id(joined)
+    d = doi_of(joined)
+    if not d and aid:
+        d = '10.48550/arxiv.' + aid.lower()
+    return {
+        'arxivId': aid,
+        'doi': d,
+        'arxivUrl': ('https://arxiv.org/abs/' + aid) if aid else '',
+        'pdfUrl': ('https://arxiv.org/pdf/' + aid + '.pdf') if aid else '',
+    }
+
+
 def review_data(conn):
     rows = conn.execute("""
         SELECT p.*, d.status, d.priority, d.notes,
                (SELECT COUNT(*) FROM mentions m WHERE m.paper_id=p.paper_id) AS n_mentions
-        FROM papers p LEFT JOIN decisions d ON d.paper_id=p.paper_id
+        FROM papers p
+        LEFT JOIN decisions d ON d.paper_id=p.paper_id
         ORDER BY p.paper_id""").fetchall()
     reasons = paper_reasons(conn)
     match = dict(conn.execute('SELECT paper_id, top_pct FROM paper_scores'))
     posted = first_posted(conn)
-    # When each paper reached your list: its first alert email, or the import day for OpenAlex follows.
+    aliases_map = paper_aliases_map(conn)
     arrived = dict(conn.execute("SELECT paper_id, MIN(email_date) FROM mentions WHERE email_id NOT LIKE 'openalex:%' "
                                 "GROUP BY paper_id"))
-    papers = [{
-        'key': str(r['paper_id']),
-        'id': r['canonical_key'],
-        'title': r['title'],
-        'authors': r['authors'],
-        'year': r['year'],
-        'publication': r['publication'],
-        'url': r['url'],
-        'scholarUrl': r['scholar_url'],
-        'abstract': r['abstract'] or r['snippet'],
-        'abstractStatus': r['abstract_status'],
-        'abstractSource': r['abstract_source'] or 'Google Scholar snippet',
-        'mentions': r['n_mentions'],
-        'alertTypes': r['alert_types'],
-        'citedWorks': r['cited_works'],
-        'reasons': reasons.get(r['paper_id'], []),
-        'firstSeen': r['first_seen'] or '',
-        'arrived': arrived.get(r['paper_id']) or r['created_at'] or r['first_seen'] or '',
-        'lastSeen': r['last_seen'] or '',
-        'status': r['status'] or '',
-        'priority': r['priority'] or '',
-        'notes': r['notes'] or '',
-        'match': match.get(r['paper_id']),  # 1..100: in the top N% of papers by the interest model (None: no model yet)
-        'firstPosted': posted.get(r['paper_id'], ''),  # YYYY-MM of the first arXiv version, from its arXiv number
-    } for r in rows]
-    # Everyone you follow (Scholar alerts for a researcher, or the Follow list): their names light up in any author line.
+    papers = []
+    for r in rows:
+        ids = extract_ids(r, aliases_map.get(r['paper_id']))
+        papers.append({
+            'key': str(r['paper_id']),
+            'id': r['canonical_key'],
+            'title': r['title'],
+            'authors': r['authors'],
+            'year': r['year'],
+            'publication': r['publication'],
+            'url': r['url'],
+            'scholarUrl': r['scholar_url'],
+            'arxivId': ids['arxivId'],
+            'doi': ids['doi'],
+            'arxivUrl': ids['arxivUrl'],
+            'pdfUrl': ids['pdfUrl'],
+            'abstract': r['abstract'] or r['snippet'],
+            'abstractStatus': r['abstract_status'],
+            'abstractSource': r['abstract_source'] or 'Google Scholar snippet',
+            'mentions': r['n_mentions'],
+            'alertTypes': r['alert_types'],
+            'citedWorks': r['cited_works'],
+            'reasons': reasons.get(r['paper_id'], []),
+            'firstSeen': r['first_seen'] or '',
+            'arrived': arrived.get(r['paper_id']) or r['created_at'] or r['first_seen'] or '',
+            'lastSeen': r['last_seen'] or '',
+            'status': r['status'] or '',
+            'priority': r['priority'] or '',
+            'notes': r['notes'] or '',
+            'match': match.get(r['paper_id']),
+            'firstPosted': posted.get(r['paper_id'], ''),
+        })
     followed = {}
     for rs in reasons.values():
         for x in rs:
@@ -1355,6 +1541,90 @@ def review_data(conn):
         if name:
             followed.setdefault(name.lower(), name)
     return {'papers': papers, 'followed': sorted(followed.values()), 'initDone': bool(get_meta(conn, 'init_done')), 'lastScan': get_meta(conn, 'last_scan')}
+
+
+def list_errors(conn, limit=50):
+    rows = conn.execute('SELECT error_id, ref, kind, error, at FROM errors ORDER BY error_id DESC LIMIT ?', (limit,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def clear_errors(conn):
+    with conn:
+        conn.execute('DELETE FROM errors')
+    return {'ok': True}
+
+
+def tail_server_log(lines=120):
+    log_path = os.path.join(HERE, 'server.log')
+    if not os.path.isfile(log_path):
+        return ''
+    try:
+        with open(log_path, 'r', encoding='utf-8', errors='replace') as f:
+            content = f.readlines()
+        return ''.join(content[-lines:])
+    except OSError:
+        return ''
+
+
+def _bibtex_escape(s):
+    return str(s or '').replace('{', '\\{').replace('}', '\\}')
+
+
+def export_papers(conn, fmt='bibtex', status_filter='interested'):
+    data = review_data(conn)['papers']
+    if status_filter == 'interested':
+        items = [p for p in data if p['status'] == 'Interested']
+    elif status_filter == 'maybe':
+        items = [p for p in data if p['status'] == 'Maybe']
+    elif status_filter == 'rejected':
+        items = [p for p in data if p['status'] == 'Not interested']
+    elif status_filter == 'unreviewed':
+        items = [p for p in data if not p['status']]
+    else:
+        items = data
+    if fmt == 'markdown':
+        lines = ['# Scholar Reviewer Export (%s)\n' % status_filter]
+        for p in items:
+            lines.append('- **%s**' % p['title'])
+            if p['authors']:
+                lines.append('  - Authors: %s' % p['authors'])
+            if p['year'] or p['publication']:
+                lines.append('  - Venue: %s' % (p['publication'] or p['year']))
+            if p['doi']:
+                lines.append('  - DOI: %s' % p['doi'])
+            if p['arxivId']:
+                lines.append('  - arXiv: %s' % p['arxivId'])
+            if p['url']:
+                lines.append('  - URL: %s' % p['url'])
+            if p['priority']:
+                lines.append('  - Priority: %s' % p['priority'])
+            if p['notes']:
+                lines.append('  - Notes: %s' % p['notes'].replace('\n', ' '))
+        return ('scholar-%s.md' % status_filter, 'text/markdown; charset=utf-8', '\n'.join(lines) + '\n')
+    entries = []
+    for p in items:
+        first_author = re.sub(r'[^a-z]', '', (p['authors'].split(',')[0].split()[-1] if p['authors'] else 'paper').lower()) or 'paper'
+        key = '%s%s_%s' % (first_author, p['year'] or 'nd', p['key'])
+        fields = [
+            ('title', '{%s}' % _bibtex_escape(p['title'])),
+            ('author', '{%s}' % _bibtex_escape(p['authors'].replace(', ', ' and '))),
+        ]
+        if p['year']:
+            fields.append(('year', '{%s}' % p['year']))
+        if p['publication']:
+            fields.append(('journal', '{%s}' % _bibtex_escape(p['publication'])))
+        if p['doi']:
+            fields.append(('doi', '{%s}' % p['doi']))
+        if p['arxivId']:
+            fields.append(('eprint', '{%s}' % p['arxivId']))
+            fields.append(('archivePrefix', '{arXiv}'))
+        if p['url']:
+            fields.append(('url', '{%s}' % p['url']))
+        if p['notes']:
+            fields.append(('note', '{%s}' % _bibtex_escape(p['notes'].replace('\n', ' '))))
+        body = ',\n'.join('  %s = %s' % (k, v) for k, v in fields)
+        entries.append('@article{%s,\n%s\n}' % (key, body))
+    return ('scholar-%s.bib' % status_filter, 'application/x-bibtex; charset=utf-8', '\n\n'.join(entries) + ('\n' if entries else ''))
 
 
 def save_decision(conn, data):
@@ -1483,6 +1753,32 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, search_authors(load_config(), urllib.parse.parse_qs(qs).get('q', [''])[0]))
             if path == '/api/jobs':
                 return self._send(200, self.jobs.snapshot())
+            if path == '/api/errors':
+                conn = db()
+                try:
+                    return self._send(200, {'errors': list_errors(conn)})
+                finally:
+                    conn.close()
+            if path == '/api/logs':
+                return self._send(200, {'log': tail_server_log()})
+            if path == '/api/export':
+                q = urllib.parse.parse_qs(qs)
+                fmt = q.get('format', ['bibtex'])[0]
+                flt = q.get('filter', ['interested'])[0]
+                conn = db()
+                try:
+                    fname, ctype, text = export_papers(conn, fmt=fmt, status_filter=flt)
+                finally:
+                    conn.close()
+                data = text.encode('utf-8')
+                self.send_response(200)
+                self.send_header('Content-Type', ctype)
+                self.send_header('Content-Disposition', 'attachment; filename="%s"' % fname)
+                self.send_header('Content-Length', str(len(data)))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if path == '/api/config':
                 cfg = load_config()
                 return self._send(200, {'configured': gmail_ready(cfg), 'user': cfg['user'],
@@ -1523,6 +1819,12 @@ class Handler(BaseHTTPRequestHandler):
                     conn.close()
             if self.path == '/api/follows/counts':
                 return self._send(200, follow_counts(load_config(), data))
+            if self.path == '/api/errors/clear':
+                conn = db()
+                try:
+                    return self._send(200, clear_errors(conn))
+                finally:
+                    conn.close()
             jobs = {'scan': scan_job, 'abstracts': abstracts_job, 'init': init_job, 'daily': daily_job,
                     'follows': follows_job}
             name = self.path.rsplit('/', 1)[-1]
@@ -1661,19 +1963,68 @@ def print_progress(prefix):
 
 def cmd_status():
     conn = db()
-    q = lambda sql: conn.execute(sql).fetchone()[0]
-    print('Database:        %s' % DB_PATH)
-    print('Init done:       %s' % (get_meta(conn, 'init_done') or 'no — click IMPORT ALL SCHOLAR ALERTS, or run `python3 scholar.py scan`'))
-    print('Last scan:       %s' % (get_meta(conn, 'last_scan') or 'never'))
-    print('Emails imported: %d' % q('SELECT COUNT(*) FROM emails'))
-    print('Papers:          %d' % q('SELECT COUNT(*) FROM papers'))
-    print('Mentions:        %d' % q('SELECT COUNT(*) FROM mentions'))
-    for s in STATUSES:
-        print('  %-15s %d' % (s + ':', conn.execute('SELECT COUNT(*) FROM decisions WHERE status=?', (s,)).fetchone()[0]))
-    print('  %-15s %d' % ('Unreviewed:', q('SELECT COUNT(*) FROM papers WHERE paper_id NOT IN (SELECT paper_id FROM decisions)')))
-    for r in conn.execute('SELECT abstract_status, COUNT(*) FROM papers GROUP BY abstract_status'):
-        print('Abstracts %-13s %d' % (r[0] + ':', r[1]))
-    print('Errors logged:   %d' % q('SELECT COUNT(*) FROM errors'))
+    try:
+        q = lambda sql: conn.execute(sql).fetchone()[0]
+        print('Database:        %s' % DB_PATH)
+        print('Init done:       %s' % (get_meta(conn, 'init_done') or 'no — click IMPORT ALL SCHOLAR ALERTS, or run `python3 scholar.py scan`'))
+        print('Last scan:       %s' % (get_meta(conn, 'last_scan') or 'never'))
+        print('Emails imported: %d' % q('SELECT COUNT(*) FROM emails'))
+        print('Papers:          %d' % q('SELECT COUNT(*) FROM papers'))
+        print('Mentions:        %d' % q('SELECT COUNT(*) FROM mentions'))
+        for s in STATUSES:
+            print('  %-15s %d' % (s + ':', conn.execute('SELECT COUNT(*) FROM decisions WHERE status=?', (s,)).fetchone()[0]))
+        print('  %-15s %d' % ('Unreviewed:', q('SELECT COUNT(*) FROM papers WHERE paper_id NOT IN (SELECT paper_id FROM decisions)')))
+        for r in conn.execute('SELECT abstract_status, COUNT(*) FROM papers GROUP BY abstract_status'):
+            print('Abstracts %-13s %d' % (r[0] + ':', r[1]))
+        print('Errors logged:   %d' % q('SELECT COUNT(*) FROM errors'))
+    finally:
+        conn.close()
+
+
+def cmd_secrets(action, target=None):
+    mapping = {
+        'openalex': ('abstracts', 'openalex_api_key', 'openalex_api_key', 'OpenAlex API key'),
+        'gmail': ('gmail', 'app_password', 'gmail_app_password', 'Gmail app password'),
+    }
+    if action == 'status':
+        cfg = load_config()
+        print('OpenAlex API key:   %s (%s)' % ('set' if cfg['openalex_key'] else 'NOT SET', cfg['openalex_key_source']))
+        print('Gmail app password: %s (%s)' % ('set' if cfg['app_password'] else 'NOT SET', cfg['app_password_source']))
+        return
+    if action == 'migrate':
+        cp = configparser.ConfigParser()
+        cp.read(CONFIG_PATH, encoding='utf-8-sig')
+        moved = []
+        for name, (sec, ini_key, kc_acct, label) in mapping.items():
+            val = (cp.get(sec, ini_key, fallback='') or '').strip()
+            if val and not val.lower().startswith('keychain:'):
+                if name == 'gmail':
+                    val = re.sub(r'\s+', '', val)
+                keychain_set(kc_acct, val)
+                _blank_ini_key(sec, ini_key)
+                moved.append(label)
+        if moved:
+            print('Moved to macOS Keychain (%s) and cleared from config.ini: %s' % (KEYCHAIN_SERVICE, ', '.join(moved)))
+        else:
+            print('No plaintext secrets found in config.ini.')
+        return
+    if target not in mapping:
+        raise RuntimeError('Specify target: openalex or gmail')
+    sec, ini_key, kc_acct, label = mapping[target]
+    if action == 'set':
+        val = getpass.getpass('Enter %s (hidden): ' % label).strip()
+        if not val:
+            raise RuntimeError('Empty value — nothing changed.')
+        if target == 'gmail':
+            val = re.sub(r'\s+', '', val)
+        keychain_set(kc_acct, val)
+        if _blank_ini_key(sec, ini_key):
+            print('Saved %s to macOS Keychain (%s / %s) and cleared plaintext from config.ini.' % (label, KEYCHAIN_SERVICE, kc_acct))
+        else:
+            print('Saved %s to macOS Keychain (%s / %s).' % (label, KEYCHAIN_SERVICE, kc_acct))
+    elif action == 'delete':
+        keychain_delete(kc_acct)
+        print('Deleted %s from macOS Keychain (%s / %s).' % (label, KEYCHAIN_SERVICE, kc_acct))
 
 
 def main(argv=None):
@@ -1690,7 +2041,7 @@ def main(argv=None):
     p.add_argument('--force', action='store_true', help='run again even if init already ran')
     p.add_argument('--yes', action='store_true', help='do not ask for confirmation')
     sub.add_parser('scan', help='import unread Scholar alerts, without changing Gmail')
-    p = sub.add_parser('abstracts', help='fetch full abstracts from arXiv / OpenAlex')
+    p = sub.add_parser('abstracts', help='fetch full abstracts from arXiv / OpenAlex / Crossref')
     p.add_argument('--include-unavailable', action='store_true', help='also retry papers marked "Not available"')
     p = sub.add_parser('review', help='open the reviewer page')
     p.add_argument('--port', type=int)
@@ -1698,7 +2049,16 @@ def main(argv=None):
     sub.add_parser('follows', help='import papers by / citing the researchers on the settings page')
     sub.add_parser('status', help='show database counts')
     sub.add_parser('train', help='retrain the interest model on your decisions now')
+    p = sub.add_parser('secrets', help='manage API keys/passwords in macOS Keychain')
+    p.add_argument('action', choices=['status', 'set', 'migrate', 'delete'])
+    p.add_argument('target', nargs='?', choices=['openalex', 'gmail'])
     args = ap.parse_args(argv)
+    if args.cmd == 'secrets':
+        try:
+            cmd_secrets(args.action, args.target)
+            return
+        except RuntimeError as e:
+            raise SystemExit('Error: %s' % e)
     cfg = load_config()
 
     try:

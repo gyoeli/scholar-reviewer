@@ -34,6 +34,8 @@ dialog::backdrop{background:rgba(0,0,0,.55)}dialog .row{justify-content:flex-end
 .keys td:first-child{width:38%}.chip{display:inline-flex;align-items:center;gap:4px;background:var(--bg);border:1px solid var(--line2);border-radius:6px;padding:4px 4px 4px 10px;margin:2px 6px 2px 0;font-weight:bold;min-width:34px}
 .chip button{background:none;border:0;color:var(--muted);cursor:pointer;font-size:15px;padding:0 5px;line-height:1}.chip button:hover{color:var(--error)}
 .addkey{font-size:13px;padding:5px 10px}.addkey.listening{border-color:var(--warn);color:var(--warn)}
+pre.logbox{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;max-height:260px;font-size:12px;line-height:1.5;white-space:pre-wrap;color:var(--text)}
+.err-row{border-top:1px solid var(--line);padding:8px 0;font-size:13px}.err-row:first-child{border-top:0}
 </style></head><body><div class="wrap">
 <div class="toolbar"><h1>Settings</h1><span class="row"><button class="btn" id="themeBtn" onclick="toggleTheme()">☀️</button><a class="btn" href="/">← Back to papers</a></span></div>
 
@@ -77,6 +79,16 @@ dialog::backdrop{background:rgba(0,0,0,.55)}dialog .row{justify-content:flex-end
   <h2>Google Scholar alert emails</h2>
   <p class="muted">Which Scholar alerts you receive is set in Google Scholar itself:
   <a href="https://scholar.google.com/scholar_alerts?view_op=list_alerts" target="_blank" rel="noopener noreferrer">manage your Scholar alerts</a>. The <b>Scan Scholar emails</b> button on the main page imports whatever they send.</p>
+</div>
+
+<div class="panel">
+  <div class="toolbar">
+    <h2>Recent Errors</h2>
+    <span class="row"><button class="btn" onclick="loadDiagnostics()">Refresh</button><button class="btn danger" onclick="clearErrs()">Clear errors</button></span>
+  </div>
+  <div id="errorsBox" class="muted">Loading...</div>
+  <h2 style="margin-top:18px">Server Log (last 120 lines)</h2>
+  <pre class="logbox" id="logBox">Loading...</pre>
 </div>
 </div>
 <script>
@@ -213,5 +225,20 @@ async function poll(){
     if(s.error){el.className='error';el.textContent='Stopped: '+s.error;}
     else{el.className='good';el.textContent='Done: '+(p.fetched||0)+' papers checked, '+(p.papers||0)+' new in your list.'+(p.stopped?' Stopped early: '+p.stopped:'')+' Refresh the papers page to see them.';}
     load();}}
-load();poll();loadKeys();
+async function loadDiagnostics(){
+  try{
+    const e=await api('/api/errors');
+    const rows=e.errors||[];
+    $('errorsBox').innerHTML=rows.length?rows.map(r=>`<div class="err-row"><b>[${esc(r.kind)}]</b> <span class="muted">${esc((r.at||'').slice(0,19).replace('T',' '))} · ref=${esc(r.ref)}</span><div class="error">${esc(r.error)}</div></div>`).join(''):'<p class="good">No errors logged.</p>';
+  }catch(err){$('errorsBox').textContent='Could not load errors: '+err.message;}
+  try{
+    const l=await api('/api/logs');
+    $('logBox').textContent=l.log||'(server.log is empty or not created yet)';
+  }catch(err){$('logBox').textContent='Could not load log: '+err.message;}
+}
+async function clearErrs(){
+  try{await api('/api/errors/clear',{});await loadDiagnostics();}
+  catch(e){alert('Could not clear errors: '+e.message);}
+}
+load();loadDiagnostics();poll();loadKeys();
 </script></body></html>

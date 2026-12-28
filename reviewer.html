@@ -1,12 +1,24 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><base target="_blank"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Scholar Research Reviewer</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')==='light'?'light':'dark';}catch(e){}</script>
 <style>
 :root{--bg:#111827;--panel:#1f2937;--line:#374151;--line2:#4b5563;--field-border:#6b7280;--btn-border:#2d3748;--btn:#18202c;--text:#f3f4f6;--muted:#9ca3af;--link:#93c5fd;--warn:#fbbf24;--error:#fca5a5;--good:#86efac;--match-hi:#4ade80;--who:#c4b5fd;--who-new:#f87171;--outline:#f9fafb;--sec-bg:#374151;--sec-text:white;--scheme:dark;--glow-new:rgba(239,68,68,.75);color-scheme:var(--scheme)}
 :root[data-theme=light]{--bg:#eef1f5;--panel:#ffffff;--line:#d1d5db;--line2:#9ca3af;--field-border:#9ca3af;--btn-border:#cbd5e1;--btn:#f8fafc;--text:#111827;--muted:#4b5563;--link:#1d4ed8;--warn:#b45309;--error:#b91c1c;--good:#15803d;--match-hi:#15803d;--who:#6d28d9;--who-new:#dc2626;--outline:#111827;--sec-bg:#e5e7eb;--sec-text:#111827;--scheme:light;--glow-new:rgba(220,38,38,.35)}
 
-*{box-sizing:border-box}body{margin:0;padding:20px;background:var(--bg);color:var(--text);font:15px Arial,sans-serif}.wrap{max-width:880px;margin:auto}h1{font-size:25px}.panel,.paper{border:1px solid var(--line);border-radius:14px;padding:20px;margin:16px 0;background:var(--panel)}.scan{width:100%;background:#b91c1c;color:white;border:0;font-size:18px;font-weight:bold;padding:20px;border-radius:12px;cursor:pointer}.scan:disabled,.secondary:disabled{opacity:.5;cursor:default}.secondary{background:var(--sec-bg);color:var(--sec-text);border:1px solid var(--line2);padding:10px;border-radius:8px;cursor:pointer}.link{background:none;border:0;color:var(--muted);text-decoration:underline;cursor:pointer;font-size:13px;padding:0}.toolbar,.nav{display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap}.muted{color:var(--muted);font-size:13px}.numbers{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:15px 0}.numbers>div{text-align:center;background:var(--bg);border-radius:8px;padding:12px}.numbers strong{font-size:25px;display:block}select,textarea{background:var(--bg);color:var(--text);border:1px solid var(--field-border);border-radius:7px;padding:10px}textarea{width:100%;min-height:85px;font:inherit}.title{font-size:24px;font-weight:bold;line-height:1.4;margin:15px 0}.abstract{white-space:pre-wrap;line-height:1.7;padding:18px;background:var(--bg);border-radius:8px;margin:15px 0}.buttons{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:18px 0}.buttons button{border:0;border-radius:8px;padding:14px;font-weight:bold;cursor:pointer}.yes{background:#166534;color:white}.maybe{background:#a16207;color:white}.no{background:#991b1b;color:white}.buttons button.chosen{outline:3px solid var(--outline);outline-offset:2px}.yes.chosen{box-shadow:0 0 22px 6px #22c55e}.maybe.chosen{box-shadow:0 0 22px 6px #facc15}.no.chosen{box-shadow:0 0 22px 6px #ef4444}.buttons button.chosen::after{content:' ✓'}a{color:var(--link)}.mention{border-bottom:1px solid var(--line);padding:10px 0}.warn{color:var(--warn)}.error{color:var(--error)}.good{color:var(--good)}.progress{height:8px;background:var(--line);border-radius:8px;overflow:hidden}.bar{height:100%;background:#ef4444;width:0;transition:width .2s}.links{display:flex;gap:10px;flex-wrap:wrap}.links a{display:inline-block;background:var(--btn);border:1px solid var(--btn-border);border-radius:8px;padding:8px 14px;text-decoration:none}.links a:hover{background:var(--bg)}.why{margin:14px 0}.why h3{margin:0 0 6px}.why ul{margin:0;padding-left:20px;line-height:1.6}.who{color:var(--who);font-weight:bold}.who.new{color:var(--who-new);animation:newpulse 1.6s ease-in-out infinite}@keyframes newpulse{0%,100%{opacity:1;text-shadow:0 0 6px var(--glow-new)}50%{opacity:.55;text-shadow:none}}@media(prefers-reduced-motion:reduce){.who.new{animation:none;text-shadow:0 0 6px var(--glow-new)}}.cited{font-style:italic}.behind{font-size:13px;color:var(--warn)}.behind.ok{color:var(--good)}.settings-btn{background:var(--btn);border:1px solid var(--btn-border);border-radius:8px;padding:8px 14px;color:var(--text);text-decoration:none}.settings-btn:hover{background:var(--line)}.form{display:flex;gap:10px;flex-wrap:wrap}.form input{flex:1;min-width:200px;background:var(--bg);color:var(--text);border:1px solid var(--field-border);border-radius:7px;padding:10px;font:inherit}.title{min-height:2.8em}.byline{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.6em;line-height:1.3}.abstract{height:calc(4 * 1.7em + 36px);min-height:calc(1.7em + 36px);overflow:hidden;resize:vertical;margin-bottom:4px}.abstract.open{height:auto!important;resize:none}.more{height:22px;margin-bottom:10px}.why{min-height:5.2em}.why ul{min-height:3.2em}.match.hi{color:var(--match-hi);font-weight:bold}.match.mid{color:var(--good)}.match.lo{color:var(--muted)}.posted{color:var(--warn)}@media(max-width:600px){.numbers{grid-template-columns:repeat(2,1fr)}.buttons{grid-template-columns:1fr}}
+*{box-sizing:border-box}body{margin:0;padding:20px;background:var(--bg);color:var(--text);font:15px Arial,sans-serif}.wrap{max-width:880px;margin:auto}h1{font-size:25px}.panel,.paper{border:1px solid var(--line);border-radius:14px;padding:20px;margin:16px 0;background:var(--panel)}.scan{width:100%;background:#b91c1c;color:white;border:0;font-size:18px;font-weight:bold;padding:20px;border-radius:12px;cursor:pointer}.scan:disabled,.secondary:disabled{opacity:.5;cursor:default}.secondary{background:var(--sec-bg);color:var(--sec-text);border:1px solid var(--line2);padding:10px;border-radius:8px;cursor:pointer}.link{background:none;border:0;color:var(--muted);text-decoration:underline;cursor:pointer;font-size:13px;padding:0}.toolbar,.nav{display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap}.muted{color:var(--muted);font-size:13px}.numbers{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:15px 0}.numbers>div{text-align:center;background:var(--bg);border-radius:8px;padding:12px}.numbers strong{font-size:25px;display:block}select,textarea{background:var(--bg);color:var(--text);border:1px solid var(--field-border);border-radius:7px;padding:10px}textarea{width:100%;min-height:85px;font:inherit}.title{font-size:24px;font-weight:bold;line-height:1.4;margin:15px 0}.abstract{white-space:pre-wrap;line-height:1.7;padding:18px;background:var(--bg);border-radius:8px;margin:15px 0}.buttons{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:18px 0}.buttons button{border:0;border-radius:8px;padding:14px;font-weight:bold;cursor:pointer}.yes{background:#166534;color:white}.maybe{background:#a16207;color:white}.no{background:#991b1b;color:white}.buttons button.chosen{outline:3px solid var(--outline);outline-offset:2px}.yes.chosen{box-shadow:0 0 22px 6px #22c55e}.maybe.chosen{box-shadow:0 0 22px 6px #facc15}.no.chosen{box-shadow:0 0 22px 6px #ef4444}.buttons button.chosen::after{content:' ✓'}a{color:var(--link)}.mention{border-bottom:1px solid var(--line);padding:10px 0}.warn{color:var(--warn)}.error{color:var(--error)}.good{color:var(--good)}.progress{height:8px;background:var(--line);border-radius:8px;overflow:hidden}.bar{height:100%;background:#ef4444;width:0;transition:width .2s}.links{display:flex;gap:10px;flex-wrap:wrap}.links a{display:inline-block;background:var(--btn);border:1px solid var(--btn-border);border-radius:8px;padding:8px 14px;text-decoration:none}.links a:hover{background:var(--bg)}.why{margin:14px 0}.why h3{margin:0 0 6px}.why ul{margin:0;padding-left:20px;line-height:1.6}.who{color:var(--who);font-weight:bold}.who.new{color:var(--who-new);animation:newpulse 1.6s ease-in-out infinite}@keyframes newpulse{0%,100%{opacity:1;text-shadow:0 0 6px var(--glow-new)}50%{opacity:.55;text-shadow:none}}@media(prefers-reduced-motion:reduce){.who.new{animation:none;text-shadow:0 0 6px var(--glow-new)}}.cited{font-style:italic}.behind{font-size:13px;color:var(--warn)}.behind.ok{color:var(--good)}.settings-btn{background:var(--btn);border:1px solid var(--btn-border);border-radius:8px;padding:8px 14px;color:var(--text);text-decoration:none}.settings-btn:hover{background:var(--line)}.form{display:flex;gap:10px;flex-wrap:wrap}.form input{flex:1;min-width:200px;background:var(--bg);color:var(--text);border:1px solid var(--field-border);border-radius:7px;padding:10px;font:inherit}.title{min-height:2.8em}.byline{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.6em;line-height:1.3}.abstract{height:calc(4 * 1.7em + 36px);min-height:calc(1.7em + 36px);overflow:hidden;resize:vertical;margin-bottom:4px}.abstract.open{height:auto!important;resize:none}.more{height:22px;margin-bottom:10px}.why{min-height:5.2em}.why ul{min-height:3.2em}.match.hi{color:var(--match-hi);font-weight:bold}.match.mid{color:var(--good)}.match.lo{color:var(--muted)}.posted{color:var(--warn)}
+.filter-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0 8px}
+input[type=search]{flex:1;min-width:190px;background:var(--bg);color:var(--text);border:1px solid var(--field-border);border-radius:7px;padding:8px 10px;font:inherit;font-size:14px}
+.action-btn{background:var(--btn);color:var(--text);border:1px solid var(--btn-border);padding:8px 12px;border-radius:8px;cursor:pointer;font:inherit;font-size:13px}
+.action-btn:hover{background:var(--line)}.action-btn:disabled{opacity:.5;cursor:default}
+.action-btn.vault{border-color:#2563eb}.action-btn.zotero{border-color:#7e22ce}
+.badge{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;font-weight:600;vertical-align:middle;margin-left:4px}
+.badge.high{background:#7f1d1d;color:#fecaca}.badge.med{background:#78350f;color:#fde68a}.badge.low{background:#1e3a5f;color:#bfdbfe}.badge.cap{background:#14532d;color:#bbf7d0}
+.cap-msg{margin:4px 0 8px;font-size:13px}
+@media(max-width:600px){.numbers{grid-template-columns:repeat(2,1fr)}.buttons{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
 <div class="toolbar"><h1>Scholar Research Reviewer</h1><span class="toolbar"><span id="behind" class="behind"></span><span id="stats" class="muted">Loading...</span><button class="settings-btn" id="themeBtn" onclick="toggleTheme()" style="cursor:pointer;font:inherit">☀️</button><a class="settings-btn" href="/settings" title="Choose researchers to follow">⚙ Settings</a></span></div>
 <div class="panel" id="setup" hidden>
@@ -26,13 +38,27 @@
   <p><button class="secondary" onclick="startJob('abstracts')" id="enrich">RETRIEVE FULL ABSTRACTS</button> <span id="abstractProgress" class="muted">Looks up arXiv and OpenAlex for papers still pending.</span></p>
   <p id="autoInfo" class="muted"></p>
 </div>
-<div class="toolbar"><div><select id="filter" onchange="changeFilter()"><option value="unreviewed">Unreviewed</option><option value="interested">Interested</option><option value="maybe">Maybe</option><option value="rejected">Not interested</option><option value="all">All papers</option></select>
-  <select id="sort" onchange="changeFilter()"><option value="behind" selected>Most days behind first</option><option value="match">Best match first</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="mentions">Most mentions</option></select></div>
-  <button class="secondary" onclick="loadData(true)">Refresh papers</button><span id="saved" class="good">All saved</span></div>
+<div class="filter-row">
+  <select id="filter" onchange="changeFilter()"><option value="unreviewed">Unreviewed</option><option value="interested">Interested</option><option value="maybe">Maybe</option><option value="rejected">Not interested</option><option value="all">All papers</option></select>
+  <select id="prioFilter" onchange="changeFilter()"><option value="all">All priorities</option><option value="High">High</option><option value="Medium">Medium</option><option value="Low">Low</option><option value="none">No priority</option></select>
+  <select id="personFilter" onchange="changeFilter()"><option value="all">All researchers</option></select>
+  <select id="sort" onchange="changeFilter()"><option value="behind" selected>Most days behind first</option><option value="match">Best match first</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="mentions">Most mentions</option><option value="priority">Priority (High→Low)</option></select>
+</div>
+<div class="toolbar">
+  <input type="search" id="searchBox" placeholder="Search title, authors, abstract, notes... (/)" oninput="onSearchInput()">
+  <span class="toolbar">
+    <button class="secondary" id="undoBtn" onclick="undo()" disabled title="Undo last decision (U)">↶ Undo</button>
+    <button class="secondary" onclick="exportList('bibtex')" title="Download BibTeX for current category">Export .bib</button>
+    <button class="secondary" onclick="exportList('markdown')" title="Download Markdown for current category">Export .md</button>
+    <button class="secondary" onclick="loadData(true)">Refresh</button>
+    <span id="saved" class="good">All saved</span>
+  </span>
+</div>
 <div class="paper" id="paper">Loading papers...</div>
 </div><script>
 let all=[],visible=[],history=[],pos=-1,expanded=false,loading=false,jobRunning=false,reloadWanted=false;
-let followed=[],saveQueue=[],saveBusy=false,failed=[],mentionsCache={},requestId=0,initDone=true;
+let followed=[],saveQueue=[],saveBusy=false,failed=[],mentionsCache={},requestId=0,initDone=true,undoStack=[],searchTimer=null;
+const PRIO_RANK={High:3,Medium:2,Low:1,'':0};
 const $=id=>document.getElementById(id);
 function esc(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
 function safeUrl(s){try{const u=new URL(s);return ['http:','https:'].includes(u.protocol)?u.href:'';}catch(e){return '';}}
@@ -42,11 +68,39 @@ async function api(path,body){
   const r=await fetch(path,opt);let data={};try{data=await r.json();}catch(e){}
   if(!r.ok)throw new Error(data.error||('HTTP '+r.status));return data;}
 function current(){return all.find(p=>p.key===history[pos])||null;}
+function populatePersonFilter(){
+  const sel=$('personFilter'),prev=sel.value;
+  const people=new Set();
+  for(const p of all){for(const r of (p.reasons||[])){if(r.person)people.add(r.person);}}
+  const sorted=[...people].sort((a,b)=>a.localeCompare(b));
+  sel.innerHTML='<option value="all">All researchers ('+sorted.length+')</option>'+sorted.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('');
+  if(sorted.includes(prev))sel.value=prev;
+}
 function filtered(){
-  const f=$('filter').value,s=$('sort').value;
-  visible=all.filter(p=>f==='all'||(f==='unreviewed'&&!p.status)||(f==='interested'&&p.status==='Interested')||(f==='maybe'&&p.status==='Maybe')||(f==='rejected'&&p.status==='Not interested'));
-  const cmp={match:(a,b)=>(a.match??101)-(b.match??101)||(a.arrived||'').localeCompare(b.arrived||'')||a.key-b.key,behind:(a,b)=>(a.arrived||'').localeCompare(b.arrived||'')||a.key-b.key,newest:(a,b)=>b.lastSeen.localeCompare(a.lastSeen)||b.key-a.key,oldest:(a,b)=>a.firstSeen.localeCompare(b.firstSeen)||a.key-b.key,mentions:(a,b)=>b.mentions-a.mentions||b.lastSeen.localeCompare(a.lastSeen)}[s];
+  const f=$('filter').value,pf=$('prioFilter').value,rf=$('personFilter').value,s=$('sort').value;
+  const q=($('searchBox').value||'').trim().toLowerCase();
+  visible=all.filter(p=>{
+    const okStatus=f==='all'||(f==='unreviewed'&&!p.status)||(f==='interested'&&p.status==='Interested')||(f==='maybe'&&p.status==='Maybe')||(f==='rejected'&&p.status==='Not interested');
+    if(!okStatus)return false;
+    if(pf!=='all'){if(pf==='none'?p.priority:p.priority!==pf)return false;}
+    if(rf!=='all'){if(!(p.reasons||[]).some(r=>r.person===rf))return false;}
+    if(q){
+      const hay=(p.title+' '+p.authors+' '+p.publication+' '+p.abstract+' '+p.notes+' '+(p.reasons||[]).map(r=>r.person+' '+r.citedWork).join(' ')).toLowerCase();
+      if(!hay.includes(q))return false;
+    }
+    return true;
+  });
+  const cmp={
+    match:(a,b)=>(a.match??101)-(b.match??101)||(a.arrived||'').localeCompare(b.arrived||'')||Number(a.key)-Number(b.key),
+    behind:(a,b)=>(a.arrived||'').localeCompare(b.arrived||'')||Number(a.key)-Number(b.key),
+    newest:(a,b)=>b.lastSeen.localeCompare(a.lastSeen)||Number(b.key)-Number(a.key),
+    oldest:(a,b)=>a.firstSeen.localeCompare(b.firstSeen)||Number(a.key)-Number(b.key),
+    mentions:(a,b)=>b.mentions-a.mentions||b.lastSeen.localeCompare(a.lastSeen),
+    priority:(a,b)=>(PRIO_RANK[b.priority||'']||0)-(PRIO_RANK[a.priority||'']||0)||b.lastSeen.localeCompare(a.lastSeen)
+  }[s];
   visible.sort(cmp);}
+function onSearchInput(){clearTimeout(searchTimer);searchTimer=setTimeout(changeFilter,150);}
+function updateUndoBtn(){if($('undoBtn'))$('undoBtn').disabled=undoStack.length===0;}
 // Days since this paper arrived in your list (first alert email, or import day for followed researchers).
 function daysBehind(p){if(!p.arrived)return null;const d0=new Date(p.arrived.slice(0,10)+'T00:00:00'),n=new Date();
   return Math.max(0,Math.round((new Date(n.getFullYear(),n.getMonth(),n.getDate())-d0)/86400000));}
@@ -65,7 +119,7 @@ async function loadData(preserve=false){
   loading=true;const old=preserve?current()?.key:null;if(!preserve)$('paper').textContent='Loading papers...';
   try{const r=await api('/api/papers');all=r.papers||[];followed=(r.followed||[]).map(nameParts).filter(Boolean);initDone=r.initDone;mentionsCache={};}
   catch(e){loading=false;$('paper').textContent='Load failed: '+e.message;return;}
-  loading=false;filtered();
+  loading=false;populatePersonFilter();filtered();
   if(old&&all.some(p=>p.key===old)){render();return;}
   if(!navRestored){navRestored=true;if(restoreNav()){render();return;}}
   history=[];pos=-1;if(visible.length)visit(visible[0]);else render();}
@@ -79,19 +133,25 @@ function restoreNav(){try{const n=JSON.parse(localStorage.getItem('nav')||'null'
   if(!h.length)return false;history=h;pos=np;return true;}catch(e){return false;}}
 function changeFilter(){try{localStorage.setItem('sort',$('sort').value);}catch(e){}filtered();history=[];pos=-1;if(visible.length)visit(visible[0]);else render();}
 function visit(p){if(!p)return;history=history.slice(0,pos+1);history.push(p.key);pos=history.length-1;render();}
+function renderMath(){
+  if(typeof window.renderMathInElement!=='function')return;
+  const opts={delimiters:[{left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false}],throwOnError:false};
+  for(const id of ['pTitle','abstract']){const el=$(id);if(el)try{window.renderMathInElement(el,opts);}catch(e){}}
+}
+function prioBadge(pr){if(!pr)return '';const cls=pr==='High'?'high':pr==='Medium'?'med':'low';return `<span class="badge ${cls}">${esc(pr)}</span>`;}
 function render(){
-  saveNav();stats();const p=current(),req=++requestId;
-  if(!p){$('paper').innerHTML=all.length?'<h3>No papers in this category.</h3>':`<h3>No papers yet.</h3><p class="muted">${initDone?'Press Scan to import your Scholar alerts.':'Follow the steps above to connect Gmail and import your alerts.'}</p>`;return;}
-  const i=visible.findIndex(x=>x.key===p.key),url=safeUrl(p.url)||safeUrl(p.scholarUrl);  // Scholar's redirect only if no direct link
-  // On the Unreviewed list every decision removes the paper, so "Paper 1 of N" never moves; show progress instead.
+  saveNav();stats();updateUndoBtn();const p=current(),req=++requestId;
+  if(!p){$('paper').innerHTML=all.length?'<h3>No papers in this category/filter.</h3>':`<h3>No papers yet.</h3><p class="muted">${initDone?'Press Scan to import your Scholar alerts.':'Follow the steps above to connect Gmail and import your alerts.'}</p>`;return;}
+  const i=visible.findIndex(x=>x.key===p.key),url=safeUrl(p.url)||safeUrl(p.scholarUrl);
+  const arx=safeUrl(p.arxivUrl),pdf=safeUrl(p.pdfUrl);
   const n=x=>x.toLocaleString(),done=all.filter(x=>x.status).length;
   const where=$('filter').value==='unreviewed'
     ?(i>=0?n(visible.length)+' left to review':'Already reviewed')+' · '+n(done)+' of '+n(all.length)+' done'
     :(i>=0?'Paper '+n(i+1)+' of '+n(visible.length):'No longer in this list');
-  $('paper').innerHTML=`<div class="muted">${where} · <span class="behind">${daysBehindText(p)}</span> · ${matchHtml(p)}${p.mentions} mention${p.mentions==1?'':'s'} · first seen ${esc(day(p.firstSeen))}</div>
-  <div class="title">${esc(p.title)}</div>
-  <div class="muted byline" title="${esc(p.authors)}">${authorsHtml(p)}${p.publication?' · '+esc(p.publication):''}${p.year&&!p.publication.includes(p.year)?' · '+esc(p.year):''}${postedHtml(p)}</div>
-  <p class="links">${url?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open paper${kh('open')}</a>`:'<a style="visibility:hidden">Open paper</a>'}</p>
+  $('paper').innerHTML=`<div class="muted">${where} · <span class="behind">${daysBehindText(p)}</span> · ${matchHtml(p)}${p.mentions} mention${p.mentions==1?'':'s'} · first seen ${esc(day(p.firstSeen))}${prioBadge(p.priority)}</div>
+  <div class="title" id="pTitle">${esc(p.title)}</div>
+  <div class="muted byline" title="${esc(p.authors)}">${authorsHtml(p)}${p.publication?' · '+esc(p.publication):''}${p.year&&!p.publication.includes(p.year)?' · '+esc(p.year):''}${postedHtml(p)}${p.doi?' · DOI: '+esc(p.doi):''}</div>
+  <p class="links">${url?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open paper${kh('open')}</a>`:'<a style="visibility:hidden">Open paper</a>'}${arx?`<a href="${esc(arx)}" target="_blank" rel="noopener noreferrer">arXiv:${esc(p.arxivId)}</a>`:''}${pdf?`<a href="${esc(pdf)}" target="_blank" rel="noopener noreferrer">PDF${kh('pdf')}</a>`:''}</p>
   <h3>Abstract</h3><div class="muted">${esc(p.abstractSource)} · ${esc(p.abstractStatus)}</div>
   <div class="abstract" id="abstract">${esc(p.abstract||'No abstract available yet.')}</div>
   <div class="more"><button class="link" id="moreBtn" onclick="toggleAbstract()">Show more ▾</button></div>
@@ -99,10 +159,11 @@ function render(){
   ${whyHtml(p)}
   <p>Current decision: <b>${esc(p.status||'Unreviewed')}</b> ${p.status?'<button class="link" onclick="decide(\'\')">reset to unreviewed</button>':''}</p>
   <label>Priority <select id="priority"><option value="">None</option><option>High</option><option>Medium</option><option>Low</option></select></label>
-  <p>Notes</p><textarea id="notes" placeholder="Why is this paper relevant?"></textarea>
+  <p>Notes</p><textarea id="notes" placeholder="Why is this paper relevant? (N to focus, Esc to leave)"></textarea>
   <div class="buttons"><button class="yes${p.status==='Interested'?' chosen':''}" onclick="decide('Interested')">${kp('interested')}Interested</button><button class="maybe${p.status==='Maybe'?' chosen':''}" onclick="decide('Maybe')">${kp('maybe')}Maybe</button><button class="no${p.status==='Not interested'?' chosen':''}" onclick="decide('Not interested')">${kp('reject')}Reject</button></div>
   <div class="nav"><button class="secondary" onclick="previous()">← Previous${kh('back')}</button><button class="secondary" onclick="next()">Next${kh('forward')} →</button></div>
-  <p class="muted">${keyHelp()} · Esc to leave the Notes box · <a href="/settings">change keys</a></p>`;
+  <p class="muted">${keyHelp()} · 4/5/6/0 priority · / search · N notes · Esc to leave input · <a href="/settings" target="_self">change keys</a></p>`;
+  renderMath();
   setupAbstract();
   $('priority').value=p.priority||'';$('notes').value=p.notes||'';if(expanded)loadMentions(p,req);}
 // Why the paper is in the list: which followed researcher's alert (or search) brought it in. Names in violet.
@@ -212,6 +273,8 @@ function celebrate(kind){
   return kind;}
 function decide(status){
   if(loading)return;const p=current();if(!p)return;
+  undoStack.push({key:p.key,title:p.title,prevStatus:p.status,prevPriority:p.priority,prevNotes:p.notes});
+  if(undoStack.length>30)undoStack.shift();
   const wasLast=status&&!p.status&&all.filter(x=>!x.status).length===1;
   p.status=status;p.priority=$('priority').value;p.notes=$('notes').value;
   enqueue({key:p.key,title:p.title,status,priority:p.priority,notes:p.notes});filtered();
@@ -219,12 +282,24 @@ function decide(status){
   if(!status){render();return;}
   if(pos<history.length-1){pos++;render();return;}
   const candidate=visible.find(x=>!history.includes(x.key));if(candidate)visit(candidate);else render();}
+function undo(){
+  if(!undoStack.length||loading)return;
+  const u=undoStack.pop(),p=all.find(x=>x.key===u.key);
+  if(!p){updateUndoBtn();return;}
+  p.status=u.prevStatus;p.priority=u.prevPriority;p.notes=u.prevNotes;
+  enqueue({key:p.key,title:p.title,status:p.status,priority:p.priority,notes:p.notes});
+  filtered();visit(p);}
+function setPriority(val){
+  const sel=$('priority');if(!sel)return;sel.value=val;
+  const p=current();if(!p)return;p.priority=val;
+  if(p.status){p.notes=$('notes').value;enqueue({key:p.key,title:p.title,status:p.status,priority:p.priority,notes:p.notes});render();}}
+function exportList(fmt){window.open('/api/export?format='+encodeURIComponent(fmt)+'&filter='+encodeURIComponent($('filter').value),'_blank','noopener');}
 let cfg={configured:true},lastJob=null;
 async function loadConfig(){
   try{cfg=await api('/api/config');}catch(e){return;}
   $('setup').hidden=cfg.configured;$('initPanel').hidden=!cfg.configured||initDone;$('mainPanel').hidden=!cfg.configured||!initDone;
-
-  $('autoInfo').textContent=cfg.auto?'Checks Gmail automatically every day at '+cfg.dailyTime+' (or as soon as the computer is on after that) while the reviewer is running.':'';}
+  $('autoInfo').textContent=cfg.auto?'Checks Gmail automatically every day at '+cfg.dailyTime+' (or as soon as the computer is on after that) while the reviewer is running.':'';
+  if(current())render();}
 function startInit(){startJob('init');}
 function setButtons(){$('scan').disabled=jobRunning;$('enrich').disabled=jobRunning;$('scan').textContent=jobRunning&&['scan','init'].includes(lastJob)?'SCANNING...':'◉ SCAN SCHOLAR EMAILS';}
 function showJob(s){
@@ -254,7 +329,7 @@ async function poll(){
   if(s.running){jobRunning=true;setButtons();setTimeout(poll,1000);}
   else{const was=jobRunning;jobRunning=false;setButtons();if(was)loadData(true).then(loadConfig);}}
 // E (or O): open the paper in a new tab; Google's redirect link only when there is no direct one.
-function openLink(field){const p=current();if(!p)return;const u=safeUrl(p[field])||safeUrl(p.scholarUrl);if(u)window.open(u,'_blank','noopener,noreferrer');}
+function openLink(field){const p=current();if(!p)return;const u=safeUrl(p[field])||(field==='url'?safeUrl(p.scholarUrl):'');if(u)window.open(u,'_blank','noopener,noreferrer');}
 // After picking from a dropdown (priority, filter, sort) give the keyboard back to the shortcuts.
 document.addEventListener('change',e=>{if(e.target.tagName==='SELECT')e.target.blur();});
 // Keyboard shortcuts: set on the Settings page (stored in scholar.db). Keys are physical keys (e.code), so any keyboard language works.
@@ -263,21 +338,25 @@ function setTheme(t){document.documentElement.dataset.theme=t;try{localStorage.s
   const b=document.getElementById('themeBtn');if(b){b.textContent=t==='light'?'🌙':'☀️';b.title=(t==='light'?'Dark':'Light')+' mode';}}
 function toggleTheme(){setTheme(document.documentElement.dataset.theme==='light'?'dark':'light');}
 addEventListener('storage',e=>{if(e.key==='theme')setTheme(e.newValue==='light'?'light':'dark');});
-let keys={interested:['Digit1','Numpad1'],maybe:['Digit2','Numpad2'],reject:['Digit3','Numpad3'],back:['KeyR','ArrowLeft'],forward:['KeyF','ArrowRight'],open:['KeyE','KeyO'],abstract:['KeyA'],mentions:['KeyM'],theme:['KeyL']};
+let keys={interested:['Digit1','Numpad1'],maybe:['Digit2','Numpad2'],reject:['Digit3','Numpad3'],back:['KeyR','ArrowLeft'],forward:['KeyF','ArrowRight'],open:['KeyE','KeyO'],pdf:['KeyP'],undo:['KeyU','KeyZ'],abstract:['KeyA'],mentions:['KeyM'],theme:['KeyL']};
 const keyActions={interested:()=>decide('Interested'),maybe:()=>decide('Maybe'),reject:()=>decide('Not interested'),back:previous,forward:next,
-  open:()=>openLink('url'),abstract:toggleAbstract,mentions:()=>{const d=$('details');if(d)d.open=!d.open;},theme:toggleTheme};
+  open:()=>openLink('url'),pdf:()=>openLink('pdfUrl'),undo:undo,abstract:toggleAbstract,mentions:()=>{const d=$('details');if(d)d.open=!d.open;},theme:toggleTheme};
 function keyLabel(c){const m={ArrowLeft:'←',ArrowRight:'→',ArrowUp:'↑',ArrowDown:'↓',Backquote:'`',Minus:'-',Equal:'=',BracketLeft:'[',BracketRight:']',Backslash:'\\',Semicolon:';',Quote:"'",Comma:',',Period:'.',Slash:'/',PageUp:'Page Up',PageDown:'Page Down',NumpadAdd:'Num +',NumpadSubtract:'Num −',NumpadMultiply:'Num *',NumpadDivide:'Num /',NumpadDecimal:'Num .'};
   return m[c]||c.replace(/^Key/,'').replace(/^Digit/,'').replace(/^Numpad(\d)$/,'Num $1');}
 const firstKey=a=>(keys[a]||[]).map(keyLabel).find(l=>!/^Num /.test(l))||(keys[a]||[]).map(keyLabel)[0]||'';
 const kh=a=>firstKey(a)?' ('+firstKey(a)+')':'';            // " (E)" after a button name
 const kp=a=>firstKey(a)?firstKey(a)+' · ':'';               // "1 · " before a decision button name
-function keyHelp(){const names={interested:'Interested',maybe:'Maybe',reject:'Reject',back:'back',forward:'forward',open:'open paper',abstract:'full abstract',mentions:'mentions',theme:'dark/light'};
+function keyHelp(){const names={interested:'Interested',maybe:'Maybe',reject:'Reject',back:'back',forward:'forward',open:'open paper',pdf:'PDF',undo:'undo',abstract:'full abstract',mentions:'mentions',theme:'dark/light'};
   return Object.keys(names).filter(a=>(keys[a]||[]).length).map(a=>keys[a].map(keyLabel).join(' / ')+' '+names[a]).join(' · ');}
 async function loadKeys(){try{const r=await api('/api/shortcuts'),k={};r.actions.forEach(a=>k[a.id]=a.keys);
   if(JSON.stringify(k)!==JSON.stringify(keys)){keys=k;if(current()&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))render();}}catch(e){}}
 window.addEventListener('focus',loadKeys);  // pick up changes made on the Settings page
 document.addEventListener('keydown',e=>{const t=e.target;if(e.key==='Escape'&&['INPUT','TEXTAREA','SELECT'].includes(t.tagName)){t.blur();return;}
   if(['INPUT','TEXTAREA','SELECT'].includes(t.tagName)||t.isContentEditable||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||e.repeat)return;
+  if(e.key==='/'){e.preventDefault();$('searchBox')?.focus();return;}
+  if(e.code==='KeyN'){e.preventDefault();$('notes')?.focus();return;}
+  const prioMap={Digit4:'High',Digit5:'Medium',Digit6:'Low',Digit0:''};
+  if(Object.prototype.hasOwnProperty.call(prioMap,e.code)){e.preventDefault();setPriority(prioMap[e.code]);return;}
   const a=Object.keys(keys).find(a=>keys[a].includes(e.code));if(a&&keyActions[a]){e.preventDefault();keyActions[a]();}});
 window.addEventListener('beforeunload',e=>{if(saveBusy||saveQueue.length||failed.length){e.preventDefault();e.returnValue='';}});
 try{const s=localStorage.getItem('sort');if(s&&[...$('sort').options].some(o=>o.value===s))$('sort').value=s;}catch(e){}

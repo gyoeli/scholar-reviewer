@@ -19,6 +19,10 @@ input[type=search]{flex:1;min-width:190px;background:var(--bg);color:var(--text)
 .badge.high{background:#7f1d1d;color:#fecaca}.badge.med{background:#78350f;color:#fde68a}.badge.low{background:#1e3a5f;color:#bfdbfe}.badge.cap{background:#14532d;color:#bbf7d0}
 .cap-msg{margin:4px 0 8px;font-size:13px}
 .kb-match{font-size:13px;color:var(--muted);margin:6px 0 10px}.kb-match b{color:var(--good)}
+.miyo-box{margin:8px 0 12px;font-size:13px}.miyo-list{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.miyo-pill{display:inline-flex;align-items:center;gap:5px;background:var(--btn);border:1px solid var(--btn-border);border-radius:8px;padding:4px 9px;text-decoration:none;color:var(--text);font-size:12px}
+.miyo-pill:hover{background:var(--line)}.miyo-tag{font-size:10px;text-transform:uppercase;letter-spacing:.03em;padding:1px 5px;border-radius:4px;background:var(--line);color:var(--muted)}
+.miyo-tag.papers{background:#1e3a5f;color:#bfdbfe}.miyo-tag.concepts{background:#3b1f47;color:#e9d5ff}.miyo-tag.claims{background:#14532d;color:#bbf7d0}.miyo-tag.open-problems{background:#78350f;color:#fde68a}
 @media(max-width:600px){.numbers{grid-template-columns:repeat(2,1fr)}.buttons{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
 <div class="toolbar"><h1>Scholar Research Reviewer</h1><span class="toolbar"><span id="behind" class="behind"></span><span id="stats" class="muted">Loading...</span><button class="settings-btn" id="themeBtn" onclick="toggleTheme()" style="cursor:pointer;font:inherit">☀️</button><a class="settings-btn" href="/settings" title="Choose researchers to follow">⚙ Settings</a></span></div>
@@ -58,7 +62,7 @@ input[type=search]{flex:1;min-width:190px;background:var(--bg);color:var(--text)
 <div class="paper" id="paper">Loading papers...</div>
 </div><script>
 let all=[],visible=[],history=[],pos=-1,expanded=false,loading=false,jobRunning=false,reloadWanted=false;
-let followed=[],saveQueue=[],saveBusy=false,failed=[],mentionsCache={},requestId=0,initDone=true,undoStack=[],searchTimer=null;
+let followed=[],saveQueue=[],saveBusy=false,failed=[],mentionsCache={},miyoCache={},requestId=0,initDone=true,undoStack=[],searchTimer=null;
 const PRIO_RANK={High:3,Medium:2,Low:1,'':0};
 const $=id=>document.getElementById(id);
 function esc(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
@@ -162,6 +166,7 @@ function render(){
   <div class="more"><button class="link" id="moreBtn" onclick="toggleAbstract()">Show more ▾</button></div>
   <details id="details" ${expanded?'open':''} ontoggle="toggleMentions(event)"><summary>Google Scholar mentions (${p.mentions})</summary><div id="mentions">Loading mentions...</div></details>
   ${p.kbTerms?`<div class="kb-match"><b>KB match:</b> ${esc(p.kbTerms)}</div>`:''}
+  ${cfg.vaultReady?`<div class="miyo-box" id="miyoBox"><span class="muted">Related Vault Notes (Miyo): loading…</span></div>`:''}
   ${whyHtml(p)}
   <p>Current decision: <b>${esc(p.status||'Unreviewed')}</b> ${p.status?'<button class="link" onclick="decide(\'\')">reset to unreviewed</button>':''}</p>
   <label>Priority <select id="priority"><option value="">None</option><option>High</option><option>Medium</option><option>Low</option></select></label>
@@ -171,7 +176,28 @@ function render(){
   <p class="muted">${keyHelp()} · 4/5/6/0 priority · / search · N notes · Esc to leave input · <a href="/settings" target="_self">change keys</a></p>`;
   renderMath();
   setupAbstract();
-  $('priority').value=p.priority||'';$('notes').value=p.notes||'';if(expanded)loadMentions(p,req);}
+  $('priority').value=p.priority||'';$('notes').value=p.notes||'';
+  if(cfg.vaultReady)loadMiyoRelated(p,req);
+  if(expanded)loadMentions(p,req);}
+async function loadMiyoRelated(p,req){
+  if(!p||!$('miyoBox'))return;
+  if(!Object.prototype.hasOwnProperty.call(miyoCache,p.key)){
+    try{miyoCache[p.key]=await api('/api/vault/related?key='+encodeURIComponent(p.key));}
+    catch(e){miyoCache[p.key]={ok:false,error:e.message};}
+  }
+  if(req!==requestId||!$('miyoBox'))return;
+  const r=miyoCache[p.key];
+  if(!r||!r.ok){$('miyoBox').innerHTML='<span class="muted">Related Vault Notes (Miyo offline)</span>';return;}
+  const ms=r.matches||[];
+  if(!ms.length){$('miyoBox').innerHTML='<span class="muted">Related Vault Notes (Miyo): no close matches</span>';return;}
+  const vault=encodeURIComponent(r.vaultName||'Work-Vault');
+  const tagName=k=>({concepts:'concept',claims:'claim',papers:'paper','open-problems':'open',literature:'lit'}[k]||k);
+  $('miyoBox').innerHTML='<div class="muted"><b>Related Vault Notes (Miyo)</b></div><div class="miyo-list">'+
+    ms.map(m=>{
+      const href='obsidian://open?vault='+vault+'&file='+encodeURIComponent(m.relPath.replace(/\.md$/,''));
+      return `<a class="miyo-pill" href="${href}" target="_self" title="${esc(m.relPath+' ('+m.score+')\n'+m.snippet)}"><span class="miyo-tag ${esc(m.kind)}">${esc(tagName(m.kind))}</span>${esc(m.title)}</a>`;
+    }).join('')+'</div>';
+}
 // Why the paper is in the list: which followed researcher's alert (or search) brought it in. Names in violet.
 function reasonHtml(r,p){const who=`<span class="who${r.kind!=='search'&&isAuthor(p,r.person)?' new':''}">${esc(r.person)}</span>`;  // a co-author of this paper: red, pulsing
   if(r.kind==='cites')return `Cites ${who}`+(r.citedWork?`: <span class="cited">${esc(r.citedWork)}</span>`:'');

@@ -156,6 +156,8 @@ def load_config():
             'kb_literature_weight': '1.0',
             'kb_papers_weight': '3.0',
             'kb_prior_strength': '50',
+            'miyo_url': 'http://127.0.0.1:8742',
+            'miyo_folder': 'Work-Vault',
         },
     })
     cp.read(CONFIG_PATH, encoding='utf-8-sig')  # utf-8-sig: Windows Notepad may add a BOM
@@ -182,6 +184,8 @@ def load_config():
         'kb_literature_weight': cp['vault'].getfloat('kb_literature_weight'),
         'kb_papers_weight': cp['vault'].getfloat('kb_papers_weight'),
         'kb_prior_strength': cp['vault'].getfloat('kb_prior_strength'),
+        'miyo_url': cp['vault']['miyo_url'].strip().rstrip('/'),
+        'miyo_folder': cp['vault']['miyo_folder'].strip() or 'Work-Vault',
     }
 
 
@@ -444,6 +448,12 @@ CREATE TABLE IF NOT EXISTS captures(
   kind TEXT NOT NULL,
   target TEXT NOT NULL DEFAULT '',
   captured_at TEXT
+);
+CREATE TABLE IF NOT EXISTS miyo_cache(
+  paper_id INTEGER PRIMARY KEY REFERENCES papers(paper_id) ON DELETE CASCADE,
+  score REAL NOT NULL DEFAULT 0,
+  matches_json TEXT NOT NULL DEFAULT '[]',
+  updated_at TEXT
 );
 """
 
@@ -1161,7 +1171,7 @@ def delete_follow(conn, data):
     with conn:
         if data.get('delete_papers'):
             ids = [(pid,) for pid, st in follow_only_papers(conn, aid) if st not in ('Interested', 'Maybe')]
-            for table in ('captures', 'paper_scores', 'decisions', 'aliases', 'mentions'):
+            for table in ('miyo_cache', 'captures', 'paper_scores', 'decisions', 'aliases', 'mentions'):
                 conn.executemany('DELETE FROM %s WHERE paper_id=?' % table, ids)
             conn.executemany('DELETE FROM papers WHERE paper_id=?', ids)
             deleted = len(ids)
@@ -1396,7 +1406,10 @@ KB_STOP = MODEL_STOP | set(
     'operational meaning https http arxiv doi cite ref eqref text math begin end left right align aligned '
     'where when given let then hence thus since because every each any all some more most only other well '
     'case cases form type same special general result results study work works based between under over '
-    'first second third used use uses using used-by cites citing cited'.split()
+    'first second third used use uses using used-by cites citing cited '
+    'gives give exact input output bound bounds open relevant number value values order large small finite '
+    'class space time rate rates problem problems method methods model models system systems process '
+    'state states quantum'.split()
 )
 _model_lock = threading.Lock()
 
@@ -1543,6 +1556,127 @@ def _zscores(score_map):
     return {k: (v - mean) / std for k, v in score_map.items()}
 
 
+MIYO_KIND_WEIGHTS = {
+    'papers': 1.30,
+    'open-problems': 1.25,
+    'concepts': 1.15,
+    'claims': 1.15,
+    'literature': 0.90,
+}
+
+
+def miyo_query_paper(cfg, title, abstract=''):
+    """Query local Miyo semantic search for a paper and return (weighted_score, top_matches)."""
+    base = cfg.get('miyo_url') or 'http://127.0.0.1:8742'
+    folder = cfg.get('miyo_folder') or 'Work-Vault'
+    query = ('%s. %s' % (title or '', (abstract or '')[:500])).strip('. ')
+    if not query:
+        return 0.0, []
+    body = json.dumps({'query': query, 'folder_name': folder, 'limit': 20}).encode('utf-8')
+    req = urllib.request.Request(base + '/v0/search', data=body, headers={'Content-Type': 'application/json'})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        results = json.loads(r.read().decode('utf-8', 'replace')).get('results') or []
+    by_path = {}
+    for item in results:
+        raw_path = item.get('path') or ''
+        _, _, rel = raw_path.partition('/')
+        if not rel or not rel.endswith('.md'):
+            continue
+        top = rel.split('/', 1)[0]
+        if top not in MIYO_KIND_WEIGHTS:
+            continue
+        if '/_agent-runs/' in ('/' + rel) or '/archive/' in ('/' + rel.lower()):
+            continue
+        sc = float(item.get('score') or 0.0)
+        wsc = sc * MIYO_KIND_WEIGHTS[top]
+        prev = by_path.get(rel)
+        if prev is None or wsc > prev['wscore']:
+            stem = os.path.splitext(os.path.basename(rel))[0]
+            snippet = ' '.join((item.get('chunk_text') or '').split())[:220]
+            by_path[rel] = {
+                'kind': top,
+                'title': stem,
+                'relPath': rel,
+                'score': round(sc, 3),
+                'wscore': wsc,
+                'snippet': snippet,
+            }
+    ranked = sorted(by_path.values(), key=lambda x: x['wscore'], reverse=True)
+    top_w = [x['wscore'] for x in ranked[:3]]
+    agg = (sum(top_w) / len(top_w)) if top_w else 0.0
+    matches = [{k: v for k, v in m.items() if k != 'wscore'} for m in ranked[:5]]
+    return agg, matches
+
+
+def get_paper_miyo_related(cfg, conn, pid, force=False):
+    """Return cached or live Miyo semantic vault matches for one paper."""
+    if not force:
+        row = conn.execute('SELECT score, matches_json, updated_at FROM miyo_cache WHERE paper_id=?', (pid,)).fetchone()
+        if row:
+            return {
+                'ok': True, 'cached': True, 'score': row['score'],
+                'matches': json.loads(row['matches_json'] or '[]'),
+                'vaultName': cfg.get('miyo_folder') or os.path.basename(cfg.get('vault_path') or 'Work-Vault'),
+            }
+    prow = conn.execute("SELECT title, coalesce(abstract, snippet, '') FROM papers WHERE paper_id=?", (pid,)).fetchone()
+    if not prow:
+        raise ValueError('Unknown paper')
+    try:
+        sc, matches = miyo_query_paper(cfg, prow[0], prow[1])
+    except Exception as e:
+        return {'ok': False, 'error': 'Miyo unreachable (%s)' % e, 'matches': []}
+    with conn:
+        conn.execute(
+            'INSERT INTO miyo_cache(paper_id, score, matches_json, updated_at) VALUES(?,?,?,?) '
+            'ON CONFLICT(paper_id) DO UPDATE SET score=excluded.score, matches_json=excluded.matches_json, updated_at=excluded.updated_at',
+            (pid, sc, json.dumps(matches), utcnow()),
+        )
+    return {
+        'ok': True, 'cached': False, 'score': sc, 'matches': matches,
+        'vaultName': cfg.get('miyo_folder') or os.path.basename(cfg.get('vault_path') or 'Work-Vault'),
+    }
+
+
+def run_miyo_index(cfg, progress=None, refresh_all=False):
+    """Incrementally query Miyo for papers not yet cached, then retrain the blended model."""
+    with JobLock():
+        conn = db()
+        try:
+            if refresh_all:
+                rows = conn.execute("SELECT paper_id, title, coalesce(abstract, snippet, '') FROM papers ORDER BY paper_id").fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT paper_id, title, coalesce(abstract, snippet, '') FROM papers "
+                    "WHERE paper_id NOT IN (SELECT paper_id FROM miyo_cache) ORDER BY paper_id"
+                ).fetchall()
+            st = {'total': len(rows), 'done': 0, 'indexed': 0, 'errors': 0}
+            if progress:
+                progress(st)
+            for pid, title, abstract in rows:
+                try:
+                    sc, matches = miyo_query_paper(cfg, title, abstract)
+                    with conn:
+                        conn.execute(
+                            'INSERT INTO miyo_cache(paper_id, score, matches_json, updated_at) VALUES(?,?,?,?) '
+                            'ON CONFLICT(paper_id) DO UPDATE SET score=excluded.score, matches_json=excluded.matches_json, updated_at=excluded.updated_at',
+                            (pid, sc, json.dumps(matches), utcnow()),
+                        )
+                    st['indexed'] += 1
+                except Exception as e:
+                    st['errors'] += 1
+                    st['stopped'] = 'Miyo unreachable: %s' % e
+                    if progress:
+                        progress(st)
+                    break
+                st['done'] += 1
+                if progress and (st['done'] % 5 == 0 or st['done'] == st['total']):
+                    progress(st)
+            st['train'] = train_model(conn, cfg)
+            return st
+        finally:
+            conn.close()
+
+
 def model_features(title, abstract, authors, reasons):
     f = collections.Counter()
     for w in re.findall(r'[a-z][a-z-]{2,}', ('%s %s %s' % (title, title, abstract)).lower()):
@@ -1636,17 +1770,30 @@ def train_model(conn, cfg=None):
         conn.commit()
         return {'trained': False, 'reason': 'needs at least %d Interested and %d other decisions (or a configured [vault] Knowledge Bank)' % (MODEL_MIN_YES, MODEL_MIN_NO)}
 
-    # 3. Blend standardized scores
-    z_kb = _zscores(kb_scores) if kb_scores else {}
+    # 3. Blend standardized scores (TF-IDF KB + cached Miyo semantic score + LR decisions)
+    z_tfidf = _zscores(kb_scores) if kb_scores else {}
+    miyo_rows = dict(conn.execute('SELECT paper_id, score FROM miyo_cache').fetchall())
+    use_miyo = len(miyo_rows) >= max(10, int(0.5 * len(rows)))
+    z_miyo = _zscores(miyo_rows) if use_miyo else {}
+    if z_tfidf and z_miyo:
+        z_kb = {pid: 0.4 * z_tfidf.get(pid, 0.0) + 0.6 * z_miyo.get(pid, 0.0) for pid in feats}
+        kb_label = 'KB+Miyo'
+    elif z_miyo:
+        z_kb = z_miyo
+        kb_label = 'Miyo'
+    else:
+        z_kb = z_tfidf
+        kb_label = 'KB'
+
     z_lr = _zscores(lr_scores) if lr_scores else {}
     prior_strength = max(1.0, cfg.get('kb_prior_strength', 50.0))
     if z_kb and z_lr:
         beta = len(train) / (len(train) + prior_strength)
         final = {pid: (1.0 - beta) * z_kb.get(pid, 0.0) + beta * z_lr.get(pid, 0.0) for pid in feats}
-        mode = 'blended (%.0f%% decisions / %.0f%% KB)' % (100 * beta, 100 * (1 - beta))
+        mode = 'blended (%.0f%% decisions / %.0f%% %s)' % (100 * beta, 100 * (1 - beta), kb_label)
     elif z_kb:
         final = z_kb
-        mode = 'knowledge-bank'
+        mode = kb_label
     else:
         final = z_lr
         mode = 'decisions'
@@ -2218,6 +2365,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(data)
                 return
+            if path == '/api/vault/related':
+                q = urllib.parse.parse_qs(qs)
+                pid = int(q.get('key', ['0'])[0])
+                force = q.get('refresh', ['0'])[0] == '1'
+                conn = db()
+                try:
+                    return self._send(200, get_paper_miyo_related(load_config(), conn, pid, force=force))
+                finally:
+                    conn.close()
             if path == '/api/config':
                 cfg = load_config()
                 vpath = cfg.get('vault_path') or ''
@@ -2228,6 +2384,8 @@ class Handler(BaseHTTPRequestHandler):
                     m_mode = get_meta(conn, 'model_mode') or ''
                     m_kb = int(get_meta(conn, 'model_kb_notes') or 0)
                     m_at = get_meta(conn, 'model_trained_at') or ''
+                    miyo_cached = conn.execute('SELECT COUNT(*) FROM miyo_cache').fetchone()[0]
+                    papers_total = conn.execute('SELECT COUNT(*) FROM papers').fetchone()[0]
                 finally:
                     conn.close()
                 return self._send(200, {'configured': gmail_ready(cfg), 'user': cfg['user'],
@@ -2235,7 +2393,8 @@ class Handler(BaseHTTPRequestHandler):
                                         'archive': cfg['archive'],
                                         'vaultPath': vpath, 'vaultQueueFile': cfg.get('vault_queue_file') or '',
                                         'vaultReady': vready, 'zoteroReady': zready,
-                                        'modelMode': m_mode, 'modelKbNotes': m_kb, 'modelTrainedAt': m_at})
+                                        'modelMode': m_mode, 'modelKbNotes': m_kb, 'modelTrainedAt': m_at,
+                                        'miyoCached': miyo_cached, 'papersTotal': papers_total})
             return self._send(404, {'error': 'Not found'})
         except ValueError as e:
             return self._send(400, {'error': str(e)})
@@ -2290,7 +2449,7 @@ class Handler(BaseHTTPRequestHandler):
                 finally:
                     conn.close()
             jobs = {'scan': scan_job, 'abstracts': abstracts_job, 'init': init_job, 'daily': daily_job,
-                    'follows': follows_job, 'train': train_job}
+                    'follows': follows_job, 'train': train_job, 'miyo': miyo_job}
             name = self.path.rsplit('/', 1)[-1]
             if self.path.startswith('/api/jobs/') and name in jobs:
                 ok = self.jobs.start(name, jobs[name])
@@ -2304,6 +2463,10 @@ class Handler(BaseHTTPRequestHandler):
 
 def phased(cb, phase):
     return lambda p: cb(dict(p, phase=phase))
+
+
+def miyo_job(cb):
+    return dict(run_miyo_index(load_config(), phased(cb, 'miyo')), phase='miyo-done')
 
 
 def train_job(cb):

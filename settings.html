@@ -78,7 +78,11 @@ pre.logbox{background:var(--bg);border:1px solid var(--line);border-radius:8px;p
 <div class="panel">
   <h2>Obsidian Vault &amp; Zotero Integration</h2>
   <div id="vaultInfo" class="muted">Checking...</div>
-  <div class="row" style="margin-top:10px"><button class="btn" id="retrainBtn" onclick="retrainKb()">↻ Refresh Knowledge Bank scores</button><span id="retrainStatus" class="muted"></span></div>
+  <div class="row" style="margin-top:10px">
+    <button class="btn" id="retrainBtn" onclick="retrainKb()">↻ Refresh Knowledge Bank scores</button>
+    <button class="btn" id="miyoBtn" onclick="runMiyoIndex()">✦ Index papers with Miyo</button>
+    <span id="retrainStatus" class="muted"></span>
+  </div>
 </div>
 
 <div class="panel">
@@ -236,12 +240,32 @@ async function loadVaultInfo(){
     const c=await api('/api/config');
     if(c.vaultReady){
       const kbLine=c.modelMode?` · Ranking: <b>${esc(c.modelMode)}</b> (${(c.modelKbNotes||0).toLocaleString()} vault notes)`:'';
+      const miyoLine=c.papersTotal?` · Miyo semantic cache: <b>${(c.miyoCached||0).toLocaleString()} / ${c.papersTotal.toLocaleString()}</b>`:'';
       $('vaultInfo').innerHTML=`<span class="good">Connected</span> · Vault: <code>${esc(c.vaultPath)}</code> · Queue file: <code>${esc(c.vaultQueueFile)}</code>`+
-        (c.zoteroReady?' · <span class="good">zotero_capture.py ready</span>':' · <span class="warn">zotero_capture.py not found</span>')+kbLine;
+        (c.zoteroReady?' · <span class="good">zotero_capture.py ready</span>':' · <span class="warn">zotero_capture.py not found</span>')+kbLine+miyoLine;
     }else{
       $('vaultInfo').innerHTML='Not configured. Set <code>[vault] path = /path/to/your/vault</code> in <code>config.ini</code>.';
     }
   }catch(e){$('vaultInfo').textContent='Could not check vault config: '+e.message;}
+}
+async function runMiyoIndex(){
+  const btn=$('miyoBtn'),st=$('retrainStatus');btn.disabled=true;st.className='muted';st.textContent='Starting Miyo semantic indexing...';
+  try{
+    await api('/api/jobs/miyo',{});
+    for(let i=0;i<600;i++){
+      await new Promise(r=>setTimeout(r,1000));
+      const j=await api('/api/jobs');
+      const p=j.progress||{};
+      if(j.running){
+        st.className='muted';st.textContent=`Miyo indexing: ${p.done||0} / ${p.total||'?'} papers...`;
+      }else{
+        if(j.error||p.stopped){st.className='error';st.textContent=j.error||p.stopped;}
+        else{st.className='good';st.textContent=`Miyo indexed ${p.indexed||0} new papers and updated ranking.`;}
+        await loadVaultInfo();break;
+      }
+    }
+  }catch(e){st.className='error';st.textContent=e.message;}
+  btn.disabled=false;
 }
 async function retrainKb(){
   const btn=$('retrainBtn'),st=$('retrainStatus');btn.disabled=true;st.className='muted';st.textContent='Indexing Knowledge Bank & scoring papers...';

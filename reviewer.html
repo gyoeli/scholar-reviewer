@@ -44,7 +44,7 @@ input[type=search]{flex:1;min-width:190px;background:var(--bg);color:var(--text)
   <p id="autoInfo" class="muted"></p>
 </div>
 <div class="filter-row">
-  <select id="filter" onchange="changeFilter()"><option value="unreviewed">Unreviewed</option><option value="interested">Interested</option><option value="maybe">Maybe</option><option value="rejected">Not interested</option><option value="all">All papers</option></select>
+  <select id="filter" onchange="changeFilter()"><option value="unreviewed">Unreviewed</option><option value="interested">Interested</option><option value="interested_uncaptured">Interested (not captured)</option><option value="maybe">Maybe</option><option value="rejected">Not interested</option><option value="all">All papers</option></select>
   <select id="prioFilter" onchange="changeFilter()"><option value="all">All priorities</option><option value="High">High</option><option value="Medium">Medium</option><option value="Low">Low</option><option value="none">No priority</option></select>
   <select id="personFilter" onchange="changeFilter()"><option value="all">All researchers</option></select>
   <select id="sort" onchange="changeFilter()"><option value="behind" selected>Most days behind first</option><option value="match">Best match first</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="mentions">Most mentions</option><option value="priority">Priority (High→Low)</option></select>
@@ -85,7 +85,7 @@ function filtered(){
   const f=$('filter').value,pf=$('prioFilter').value,rf=$('personFilter').value,s=$('sort').value;
   const q=($('searchBox').value||'').trim().toLowerCase();
   visible=all.filter(p=>{
-    const okStatus=f==='all'||(f==='unreviewed'&&!p.status)||(f==='interested'&&p.status==='Interested')||(f==='maybe'&&p.status==='Maybe')||(f==='rejected'&&p.status==='Not interested');
+    const okStatus=f==='all'||(f==='unreviewed'&&!p.status)||(f==='interested'&&p.status==='Interested')||(f==='interested_uncaptured'&&p.status==='Interested'&&p.captureKind!=='zotero')||(f==='maybe'&&p.status==='Maybe')||(f==='rejected'&&p.status==='Not interested');
     if(!okStatus)return false;
     if(pf!=='all'){if(pf==='none'?p.priority:p.priority!==pf)return false;}
     if(rf!=='all'){if(!(p.reasons||[]).some(r=>r.person===rf))return false;}
@@ -332,8 +332,9 @@ async function queueVault(){
   try{
     const r=await api('/api/vault/queue',{key:p.key,notes:$('notes')?$('notes').value:p.notes});
     p.captureKind='queue';
-    if(msg){msg.className='cap-msg good';msg.textContent=r.alreadyQueued?'Already in References to Capture.md.':'Added to References to Capture.md ✓';}
-    if(btn)btn.disabled=false;
+    if(!p.status){decide('Interested');return;}
+    render();
+    const m=$('capMsg');if(m){m.className='cap-msg good';m.textContent=r.alreadyQueued?'Already in References to Capture.md.':'Added to References to Capture.md ✓';}
   }catch(e){
     if(msg){msg.className='cap-msg error';msg.textContent='Queue failed: '+e.message;}
     if(btn)btn.disabled=false;
@@ -345,8 +346,15 @@ async function captureZotero(){
   try{
     const r=await api('/api/vault/capture',{key:p.key});
     p.captureKind='zotero';
-    if(msg){msg.className='cap-msg good';msg.textContent='Captured in Zotero & Obsidian ✓ '+(r.output?r.output.split('\n').slice(-1)[0]:'');}
-    if(btn)btn.disabled=false;
+    if(!p.status){decide('Interested');return;}
+    filtered();
+    if($('filter').value==='interested_uncaptured'){
+      const candidate=visible.find(x=>!history.includes(x.key))||visible[0];
+      if(candidate)visit(candidate);else render();
+      return;
+    }
+    render();
+    const m=$('capMsg');if(m){m.className='cap-msg good';m.textContent='Captured in Zotero & Obsidian ✓ '+(r.output?r.output.split('\n').slice(-1)[0]:'');}
   }catch(e){
     if(msg){msg.className='cap-msg error';msg.textContent='Zotero capture failed: '+e.message;}
     if(btn)btn.disabled=false;

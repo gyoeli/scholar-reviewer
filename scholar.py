@@ -2160,6 +2160,8 @@ def export_papers(conn, fmt='bibtex', status_filter='interested'):
     data = review_data(conn)['papers']
     if status_filter == 'interested':
         items = [p for p in data if p['status'] == 'Interested']
+    elif status_filter == 'interested_uncaptured':
+        items = [p for p in data if p['status'] == 'Interested' and p.get('captureKind') != 'zotero']
     elif status_filter == 'maybe':
         items = [p for p in data if p['status'] == 'Maybe']
     elif status_filter == 'rejected':

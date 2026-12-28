@@ -148,7 +148,15 @@ def load_config():
                  'daily_time': '07:00'},
         'abstracts': {'contact_email': '', 'openalex_api_key': ''},
         'review': {'port': '8766'},
-        'vault': {'path': '', 'queue_file': 'References to Capture.md'},
+        'vault': {
+            'path': '',
+            'queue_file': 'References to Capture.md',
+            'kb_concepts_weight': '2.0',
+            'kb_claims_weight': '2.0',
+            'kb_literature_weight': '1.0',
+            'kb_papers_weight': '3.0',
+            'kb_prior_strength': '50',
+        },
     })
     cp.read(CONFIG_PATH, encoding='utf-8-sig')  # utf-8-sig: Windows Notepad may add a BOM
     app_pw_raw, app_pw_src = _resolve_secret('SCHOLAR_APP_PASSWORD', cp['gmail']['app_password'], 'gmail_app_password')
@@ -169,6 +177,11 @@ def load_config():
         'port': cp['review'].getint('port'),
         'vault_path': os.path.expanduser(os.environ.get('SCHOLAR_VAULT_PATH') or cp['vault']['path'].strip()),
         'vault_queue_file': cp['vault']['queue_file'].strip() or 'References to Capture.md',
+        'kb_concepts_weight': cp['vault'].getfloat('kb_concepts_weight'),
+        'kb_claims_weight': cp['vault'].getfloat('kb_claims_weight'),
+        'kb_literature_weight': cp['vault'].getfloat('kb_literature_weight'),
+        'kb_papers_weight': cp['vault'].getfloat('kb_papers_weight'),
+        'kb_prior_strength': cp['vault'].getfloat('kb_prior_strength'),
     }
 
 
@@ -423,7 +436,8 @@ CREATE TABLE IF NOT EXISTS follows(
 CREATE TABLE IF NOT EXISTS paper_scores(  -- interest model: how well each paper matches your past "Interested" choices
   paper_id INTEGER PRIMARY KEY REFERENCES papers(paper_id) ON DELETE CASCADE,
   score REAL NOT NULL,
-  top_pct REAL NOT NULL                -- 1 = in the best-matching 1% of all papers
+  top_pct REAL NOT NULL,               -- 1 = in the best-matching 1% of all papers
+  kb_terms TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS captures(
   paper_id INTEGER PRIMARY KEY REFERENCES papers(paper_id) ON DELETE CASCADE,
@@ -441,6 +455,9 @@ def db():
     conn.execute('PRAGMA busy_timeout=30000')
     conn.execute('PRAGMA foreign_keys=ON')
     conn.executescript(SCHEMA)
+    cols = {r[1] for r in conn.execute('PRAGMA table_info(paper_scores)')}
+    if 'kb_terms' not in cols:
+        conn.execute("ALTER TABLE paper_scores ADD COLUMN kb_terms TEXT NOT NULL DEFAULT ''")
     return conn
 
 
@@ -1373,7 +1390,157 @@ def paper_reasons(conn):
 MODEL_MIN_YES, MODEL_MIN_NO, MODEL_RETRAIN_EVERY = 5, 20, 5
 MODEL_STOP = set('the of and a an in to for on with by is are we this that from as be at or our it its can which '
                  'via using these their into than has have been also both such two one new show how not'.split())
+KB_STOP = MODEL_STOP | set(
+    'theorem lemma proposition corollary claim concept definition remark example proof section paper note vault '
+    'true false draft ready status state aliases created updated history related pages background derivation '
+    'operational meaning https http arxiv doi cite ref eqref text math begin end left right align aligned '
+    'where when given let then hence thus since because every each any all some more most only other well '
+    'case cases form type same special general result results study work works based between under over '
+    'first second third used use uses using used-by cites citing cited'.split()
+)
 _model_lock = threading.Lock()
+
+
+def _clean_md_for_kb(text):
+    text = re.sub(r'```[\s\S]*?```', ' ', text)
+    text = re.sub(r'https?://\S+', ' ', text)
+    text = re.sub(r'\[\[([^|\]]+\|)?([^\]]+)\]\]', r' \2 ', text)
+    text = re.sub(r'\\[a-zA-Z]+\*?', ' ', text)
+    text = re.sub(r'[$\\{}^_~`#*<>|[\]()]', ' ', text)
+    return text
+
+
+def kb_tokens(text):
+    words = [w.strip('-') for w in re.findall(r'[a-z][a-z-]{2,}', _clean_md_for_kb(text).lower())]
+    words = [w for w in words if len(w) >= 3 and w not in KB_STOP]
+    bigrams = ['%s_%s' % (words[i], words[i + 1]) for i in range(len(words) - 1)]
+    return words, bigrams
+
+
+def _parse_frontmatter(text):
+    if not text.startswith('---\n'):
+        return '', text
+    end = text.find('\n---', 4)
+    if end == -1:
+        return '', text
+    return text[4:end], text[end + 4:]
+
+
+def build_kb_profile(cfg):
+    """Build a weighted unigram/bigram/author profile from the Obsidian vault Knowledge Bank."""
+    vault = cfg.get('vault_path') or ''
+    if not vault or not os.path.isdir(vault):
+        return {}, 0
+    sources = [
+        ('concepts', cfg.get('kb_concepts_weight', 2.0), False),
+        ('claims', cfg.get('kb_claims_weight', 2.0), False),
+        ('open-problems', cfg.get('kb_claims_weight', 2.0) * 1.25, False),
+        ('literature', cfg.get('kb_literature_weight', 1.0), False),
+        ('papers', cfg.get('kb_papers_weight', 3.0), True),
+    ]
+    now = time.time()
+    profile = collections.defaultdict(float)
+    note_count = 0
+    for folder, weight, recursive in sources:
+        if weight <= 0:
+            continue
+        root = os.path.join(vault, folder)
+        if not os.path.isdir(root):
+            continue
+        paths = []
+        if recursive:
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames[:] = [d for d in dirnames if not d.startswith('.') and d.lower() not in ('archive', 'old', 'meta')]
+                for fn in filenames:
+                    if fn.endswith('.md'):
+                        paths.append(os.path.join(dirpath, fn))
+        else:
+            for fn in os.listdir(root):
+                if fn.endswith('.md'):
+                    paths.append(os.path.join(root, fn))
+        for path in paths:
+            try:
+                st = os.stat(path)
+                if st.st_size > 250000:
+                    continue
+                with open(path, 'r', encoding='utf-8', errors='ignore') as f:
+                    raw = f.read(30000)
+            except OSError:
+                continue
+            note_count += 1
+            age_days = max(0.0, (now - st.st_mtime) / 86400.0)
+            recency = 1.0 + 0.5 * math.exp(-age_days / 90.0)
+            w_doc = weight * recency
+            fm, body = _parse_frontmatter(raw)
+            stem = os.path.splitext(os.path.basename(path))[0]
+            if stem.startswith('@'):
+                stem = ''
+            # Extract aliases & authors from frontmatter
+            aliases = []
+            for m in re.finditer(r'^\s*-\s*(.+)$', fm, re.M):
+                val = m.group(1).strip(' "\'')
+                if val and not val.startswith('@'):
+                    aliases.append(val)
+            # Extract authors for literature notes
+            au_m = re.search(r'^authors:\n((?:\s+-\s+.+\n)+)', fm, re.M)
+            if au_m:
+                for line in au_m.group(1).splitlines():
+                    a = line.strip()[2:].strip(' "\'')
+                    if ',' in a:
+                        last = a.split(',', 1)[0].strip().split()[-1]
+                    else:
+                        parts = a.split()
+                        last = parts[-1] if parts else ''
+                    if len(last) >= 2:
+                        profile['au:' + last.lower()] += w_doc * 0.8
+            # Title & aliases get 3x weight; body gets 1x (log-dampened per note)
+            title_text = ' '.join([stem] + aliases[:6])
+            t_uni, t_bi = kb_tokens(title_text)
+            b_uni, b_bi = kb_tokens(body[:8000])
+            counts = collections.Counter()
+            for u in t_uni:
+                counts['w:' + u] += 3
+            for bg in t_bi:
+                counts['b:' + bg] += 4
+            for u in b_uni:
+                counts['w:' + u] += 1
+            for bg in b_bi:
+                counts['b:' + bg] += 1
+            for feat, c in counts.items():
+                mult = 1.5 if feat.startswith('b:') else 1.0
+                profile[feat] += w_doc * mult * (1.0 + math.log(c))
+    # Normalize profile vector to unit L2 norm
+    norm_val = math.sqrt(sum(v * v for v in profile.values())) or 1.0
+    return {k: v / norm_val for k, v in profile.items()}, note_count
+
+
+def paper_kb_features(title, abstract, authors):
+    f = collections.Counter()
+    t_uni, t_bi = kb_tokens(title or '')
+    a_uni, a_bi = kb_tokens(abstract or '')
+    for u in t_uni:
+        f['w:' + u] += 2
+    for bg in t_bi:
+        f['b:' + bg] += 3
+    for u in a_uni:
+        f['w:' + u] += 1
+    for bg in a_bi:
+        f['b:' + bg] += 1
+    for a in (authors or '').split(','):
+        parts = a.strip().rstrip('…').split()
+        if parts and len(parts[-1]) >= 2:
+            f['au:' + parts[-1].lower()] = 1
+    return f
+
+
+def _zscores(score_map):
+    if not score_map:
+        return {}
+    vals = list(score_map.values())
+    mean = sum(vals) / len(vals)
+    var = sum((x - mean) ** 2 for x in vals) / len(vals)
+    std = math.sqrt(var) or 1.0
+    return {k: (v - mean) / std for k, v in score_map.items()}
 
 
 def model_features(title, abstract, authors, reasons):
@@ -1393,47 +1560,109 @@ def model_features(title, abstract, authors, reasons):
     return f
 
 
-def train_model(conn):
-    """Train on all decisions and store a score for every paper. Returns a short summary."""
+def train_model(conn, cfg=None):
+    """Score every paper using the Knowledge-Bank prior blended with logistic regression on decisions."""
+    cfg = cfg or load_config()
     reasons = paper_reasons(conn)
     rows = conn.execute("""SELECT p.paper_id, p.title, coalesce(p.abstract, p.snippet, ''), p.authors, d.status
                            FROM papers p LEFT JOIN decisions d USING(paper_id)""").fetchall()
+    if not rows:
+        return {'trained': False, 'reason': 'no papers in database'}
+
+    # 1. Knowledge-Bank TF-IDF prior
+    kb_profile, kb_notes = build_kb_profile(cfg)
+    kb_scores, kb_terms_map = {}, {}
+    if kb_profile:
+        kb_feats = {r[0]: paper_kb_features(r[1], r[2], r[3]) for r in rows}
+        df_all = collections.Counter(feat for f in kb_feats.values() for feat in f)
+        n_docs = len(rows)
+        idf_all = {feat: math.log((n_docs + 1.0) / (c + 1.0)) + 1.0 for feat, c in df_all.items()}
+        for pid, f in kb_feats.items():
+            vec = {}
+            for feat, c in f.items():
+                if feat in kb_profile:
+                    mult = 1.5 if feat.startswith('b:') else 1.0
+                    vec[feat] = (1.0 + math.log(c)) * idf_all.get(feat, 1.0) * mult
+            vnorm = math.sqrt(sum(x * x for x in vec.values())) or 1.0
+            contribs = [(kb_profile[feat] * (x / vnorm), feat) for feat, x in vec.items()]
+            kb_scores[pid] = sum(c for c, _ in contribs)
+            # Top readable matched KB terms (prefer bigrams, skip author tags for display)
+            contribs.sort(reverse=True)
+            chosen, used_words = [], set()
+            for val, feat in contribs:
+                if val <= 0 or feat.startswith('au:'):
+                    continue
+                label = feat[2:].replace('_', ' ')
+                words = set(label.split())
+                if words <= used_words:
+                    continue
+                chosen.append(label)
+                used_words.update(words)
+                if len(chosen) >= 4:
+                    break
+            kb_terms_map[pid] = ' · '.join(chosen)
+
+    # 2. Logistic regression on user decisions (when enough labels exist)
     feats = {r[0]: model_features(r[1], r[2], r[3], reasons.get(r[0], [])) for r in rows}
     train = [(feats[r[0]], 1 if r[4] == 'Interested' else 0) for r in rows if r[4]]
     yes = sum(y for _, y in train)
-    if yes < MODEL_MIN_YES or len(train) - yes < MODEL_MIN_NO:
+    lr_scores = {}
+    if yes >= MODEL_MIN_YES and len(train) - yes >= MODEL_MIN_NO:
+        df = collections.Counter(w for f, _ in train for w in f)
+        idf = {w: math.log(len(train) / c) for w, c in df.items() if c >= 2}
+
+        def vec(f):
+            v = {w: (1 + math.log(c)) * idf[w] for w, c in f.items() if w in idf}
+            n = math.sqrt(sum(x * x for x in v.values())) or 1
+            return {w: x / n for w, x in v.items()}
+
+        data = [(vec(f), y) for f, y in train]
+        wpos = (len(data) - yes) / yes
+        rnd = random.Random(1)
+        W, b, lr, lam = collections.defaultdict(float), 0.0, 0.5, 1e-4
+        for _ in range(30):
+            rnd.shuffle(data)
+            for v, y in data:
+                z = b + sum(W[w] * x for w, x in v.items())
+                p = 1 / (1 + math.exp(-max(-30.0, min(30.0, z))))
+                g = (p - y) * (wpos if y else 1)
+                b -= lr * g * 0.1
+                for w, x in v.items():
+                    W[w] -= lr * (g * x + lam * W[w])
+        lr_scores = {pid: b + sum(W.get(w, 0) * x for w, x in vec(f).items()) for pid, f in feats.items()}
+
+    if not kb_scores and not lr_scores:
         conn.execute('DELETE FROM paper_scores')
         conn.commit()
-        return {'trained': False, 'reason': 'needs at least %d Interested and %d other decisions' % (MODEL_MIN_YES, MODEL_MIN_NO)}
-    df = collections.Counter(w for f, _ in train for w in f)
-    idf = {w: math.log(len(train) / c) for w, c in df.items() if c >= 2}
+        return {'trained': False, 'reason': 'needs at least %d Interested and %d other decisions (or a configured [vault] Knowledge Bank)' % (MODEL_MIN_YES, MODEL_MIN_NO)}
 
-    def vec(f):
-        v = {w: (1 + math.log(c)) * idf[w] for w, c in f.items() if w in idf}
-        n = math.sqrt(sum(x * x for x in v.values())) or 1
-        return {w: x / n for w, x in v.items()}
-    data = [(vec(f), y) for f, y in train]
-    wpos = (len(data) - yes) / yes  # the rare "Interested" class counts as much as all the rest together
-    rnd = random.Random(1)
-    W, b, lr, lam = collections.defaultdict(float), 0.0, 0.5, 1e-4
-    for _ in range(30):
-        rnd.shuffle(data)
-        for v, y in data:
-            z = b + sum(W[w] * x for w, x in v.items())
-            p = 1 / (1 + math.exp(-max(-30.0, min(30.0, z))))
-            g = (p - y) * (wpos if y else 1)
-            b -= lr * g * 0.1
-            for w, x in v.items():
-                W[w] -= lr * (g * x + lam * W[w])
-    scores = sorted(((b + sum(W.get(w, 0) * x for w, x in vec(f).items()), pid) for pid, f in feats.items()), reverse=True)
+    # 3. Blend standardized scores
+    z_kb = _zscores(kb_scores) if kb_scores else {}
+    z_lr = _zscores(lr_scores) if lr_scores else {}
+    prior_strength = max(1.0, cfg.get('kb_prior_strength', 50.0))
+    if z_kb and z_lr:
+        beta = len(train) / (len(train) + prior_strength)
+        final = {pid: (1.0 - beta) * z_kb.get(pid, 0.0) + beta * z_lr.get(pid, 0.0) for pid in feats}
+        mode = 'blended (%.0f%% decisions / %.0f%% KB)' % (100 * beta, 100 * (1 - beta))
+    elif z_kb:
+        final = z_kb
+        mode = 'knowledge-bank'
+    else:
+        final = z_lr
+        mode = 'decisions'
+
+    scores = sorted(((sc, pid) for pid, sc in final.items()), reverse=True)
     n = len(scores)
     with conn:
         conn.execute('DELETE FROM paper_scores')
-        conn.executemany('INSERT INTO paper_scores(paper_id, score, top_pct) VALUES(?,?,?)',
-                         [(pid, sc, max(1, math.ceil(100 * (i + 1) / n))) for i, (sc, pid) in enumerate(scores)])
+        conn.executemany('INSERT INTO paper_scores(paper_id, score, top_pct, kb_terms) VALUES(?,?,?,?)',
+                         [(pid, sc, max(1, math.ceil(100 * (i + 1) / n)), kb_terms_map.get(pid, ''))
+                          for i, (sc, pid) in enumerate(scores)])
     set_meta(conn, 'model_decisions', str(len(train)))
+    set_meta(conn, 'model_mode', mode)
+    set_meta(conn, 'model_kb_notes', str(kb_notes))
     set_meta(conn, 'model_trained_at', utcnow())
-    return {'trained': True, 'decisions': len(train), 'interested': yes, 'papers': n}
+    return {'trained': True, 'mode': mode, 'kb_notes': kb_notes, 'decisions': len(train), 'interested': yes, 'papers': n}
 
 
 def retrain_model_async(force=False):
@@ -1507,7 +1736,9 @@ def review_data(conn):
         LEFT JOIN captures c ON c.paper_id=p.paper_id
         ORDER BY p.paper_id""").fetchall()
     reasons = paper_reasons(conn)
-    match = dict(conn.execute('SELECT paper_id, top_pct FROM paper_scores'))
+    score_rows = conn.execute('SELECT paper_id, top_pct, kb_terms FROM paper_scores').fetchall()
+    match = {r[0]: r[1] for r in score_rows}
+    kb_terms = {r[0]: r[2] for r in score_rows if r[2]}
     posted = first_posted(conn)
     aliases_map = paper_aliases_map(conn)
     arrived = dict(conn.execute("SELECT paper_id, MIN(email_date) FROM mentions WHERE email_id NOT LIKE 'openalex:%' "
@@ -1542,6 +1773,7 @@ def review_data(conn):
             'priority': r['priority'] or '',
             'notes': r['notes'] or '',
             'match': match.get(r['paper_id']),
+            'kbTerms': kb_terms.get(r['paper_id'], ''),
             'firstPosted': posted.get(r['paper_id'], ''),
             'captureKind': r['capture_kind'] or '',
             'capturedAt': r['captured_at'] or '',
@@ -1991,11 +2223,19 @@ class Handler(BaseHTTPRequestHandler):
                 vpath = cfg.get('vault_path') or ''
                 vready = bool(vpath and os.path.isdir(vpath))
                 zready = bool(vready and os.path.isfile(os.path.join(vpath, 'scripts', 'zotero_capture.py')))
+                conn = db()
+                try:
+                    m_mode = get_meta(conn, 'model_mode') or ''
+                    m_kb = int(get_meta(conn, 'model_kb_notes') or 0)
+                    m_at = get_meta(conn, 'model_trained_at') or ''
+                finally:
+                    conn.close()
                 return self._send(200, {'configured': gmail_ready(cfg), 'user': cfg['user'],
                                         'auto': cfg['auto'], 'dailyTime': cfg['daily_time'],
                                         'archive': cfg['archive'],
                                         'vaultPath': vpath, 'vaultQueueFile': cfg.get('vault_queue_file') or '',
-                                        'vaultReady': vready, 'zoteroReady': zready})
+                                        'vaultReady': vready, 'zoteroReady': zready,
+                                        'modelMode': m_mode, 'modelKbNotes': m_kb, 'modelTrainedAt': m_at})
             return self._send(404, {'error': 'Not found'})
         except ValueError as e:
             return self._send(400, {'error': str(e)})
@@ -2050,7 +2290,7 @@ class Handler(BaseHTTPRequestHandler):
                 finally:
                     conn.close()
             jobs = {'scan': scan_job, 'abstracts': abstracts_job, 'init': init_job, 'daily': daily_job,
-                    'follows': follows_job}
+                    'follows': follows_job, 'train': train_job}
             name = self.path.rsplit('/', 1)[-1]
             if self.path.startswith('/api/jobs/') and name in jobs:
                 ok = self.jobs.start(name, jobs[name])
@@ -2064,6 +2304,15 @@ class Handler(BaseHTTPRequestHandler):
 
 def phased(cb, phase):
     return lambda p: cb(dict(p, phase=phase))
+
+
+def train_job(cb):
+    cb({'phase': 'train'})
+    conn = db()
+    try:
+        return dict(train_model(conn), phase='train-done')
+    finally:
+        conn.close()
 
 
 def scan_job(cb):
@@ -2313,11 +2562,14 @@ def main(argv=None):
             conn = db()
             try:
                 t0 = time.time()
-                st = train_model(conn)
+                st = train_model(conn, cfg)
             finally:
                 conn.close()
-            print(('Trained on %(decisions)d decisions (%(interested)d Interested); scored %(papers)d papers' % st
-                   if st['trained'] else 'Not trained: ' + st['reason']) + ' in %.0f s.' % (time.time() - t0))
+            if st['trained']:
+                print('Trained (%s, %d KB notes, %d decisions / %d Interested); scored %d papers in %.1f s.' % (
+                    st.get('mode', ''), st.get('kb_notes', 0), st['decisions'], st['interested'], st['papers'], time.time() - t0))
+            else:
+                print('Not trained: %s in %.1f s.' % (st['reason'], time.time() - t0))
     except (Busy, RuntimeError) as e:  # setup problems (Gmail, OpenAlex limits): show the message, not a traceback
         raise SystemExit('Error: %s' % e)
     except KeyboardInterrupt:

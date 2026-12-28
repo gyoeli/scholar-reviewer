@@ -18,6 +18,7 @@ input[type=search]{flex:1;min-width:190px;background:var(--bg);color:var(--text)
 .badge{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;font-weight:600;vertical-align:middle;margin-left:4px}
 .badge.high{background:#7f1d1d;color:#fecaca}.badge.med{background:#78350f;color:#fde68a}.badge.low{background:#1e3a5f;color:#bfdbfe}.badge.cap{background:#14532d;color:#bbf7d0}
 .cap-msg{margin:4px 0 8px;font-size:13px}
+.kb-match{font-size:13px;color:var(--muted);margin:6px 0 10px}.kb-match b{color:var(--good)}
 @media(max-width:600px){.numbers{grid-template-columns:repeat(2,1fr)}.buttons{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
 <div class="toolbar"><h1>Scholar Research Reviewer</h1><span class="toolbar"><span id="behind" class="behind"></span><span id="stats" class="muted">Loading...</span><button class="settings-btn" id="themeBtn" onclick="toggleTheme()" style="cursor:pointer;font:inherit">☀️</button><a class="settings-btn" href="/settings" title="Choose researchers to follow">⚙ Settings</a></span></div>
@@ -160,6 +161,7 @@ function render(){
   <div class="abstract" id="abstract">${esc(p.abstract||'No abstract available yet.')}</div>
   <div class="more"><button class="link" id="moreBtn" onclick="toggleAbstract()">Show more ▾</button></div>
   <details id="details" ${expanded?'open':''} ontoggle="toggleMentions(event)"><summary>Google Scholar mentions (${p.mentions})</summary><div id="mentions">Loading mentions...</div></details>
+  ${p.kbTerms?`<div class="kb-match"><b>KB match:</b> ${esc(p.kbTerms)}</div>`:''}
   ${whyHtml(p)}
   <p>Current decision: <b>${esc(p.status||'Unreviewed')}</b> ${p.status?'<button class="link" onclick="decide(\'\')">reset to unreviewed</button>':''}</p>
   <label>Priority <select id="priority"><option value="">None</option><option>High</option><option>Medium</option><option>Low</option></select></label>

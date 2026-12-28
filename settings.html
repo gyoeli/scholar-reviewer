@@ -78,6 +78,7 @@ pre.logbox{background:var(--bg);border:1px solid var(--line);border-radius:8px;p
 <div class="panel">
   <h2>Obsidian Vault &amp; Zotero Integration</h2>
   <div id="vaultInfo" class="muted">Checking...</div>
+  <div class="row" style="margin-top:10px"><button class="btn" id="retrainBtn" onclick="retrainKb()">↻ Refresh Knowledge Bank scores</button><span id="retrainStatus" class="muted"></span></div>
 </div>
 
 <div class="panel">
@@ -234,12 +235,29 @@ async function loadVaultInfo(){
   try{
     const c=await api('/api/config');
     if(c.vaultReady){
+      const kbLine=c.modelMode?` · Ranking: <b>${esc(c.modelMode)}</b> (${(c.modelKbNotes||0).toLocaleString()} vault notes)`:'';
       $('vaultInfo').innerHTML=`<span class="good">Connected</span> · Vault: <code>${esc(c.vaultPath)}</code> · Queue file: <code>${esc(c.vaultQueueFile)}</code>`+
-        (c.zoteroReady?' · <span class="good">zotero_capture.py ready</span>':' · <span class="warn">zotero_capture.py not found</span>');
+        (c.zoteroReady?' · <span class="good">zotero_capture.py ready</span>':' · <span class="warn">zotero_capture.py not found</span>')+kbLine;
     }else{
       $('vaultInfo').innerHTML='Not configured. Set <code>[vault] path = /path/to/your/vault</code> in <code>config.ini</code>.';
     }
   }catch(e){$('vaultInfo').textContent='Could not check vault config: '+e.message;}
+}
+async function retrainKb(){
+  const btn=$('retrainBtn'),st=$('retrainStatus');btn.disabled=true;st.className='muted';st.textContent='Indexing Knowledge Bank & scoring papers...';
+  try{
+    await api('/api/jobs/train',{});
+    for(let i=0;i<60;i++){
+      await new Promise(r=>setTimeout(r,500));
+      const j=await api('/api/jobs');
+      if(!j.running){
+        if(j.error){st.className='error';st.textContent='Failed: '+j.error;}
+        else{const p=j.progress||{};st.className='good';st.textContent=`Scored ${p.papers||0} papers (${p.mode||'done'}, ${p.kb_notes||0} KB notes).`;}
+        await loadVaultInfo();break;
+      }
+    }
+  }catch(e){st.className='error';st.textContent=e.message;}
+  btn.disabled=false;
 }
 async function loadDiagnostics(){
   try{

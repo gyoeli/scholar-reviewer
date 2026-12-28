@@ -148,6 +148,7 @@ def load_config():
                  'daily_time': '07:00'},
         'abstracts': {'contact_email': '', 'openalex_api_key': ''},
         'review': {'port': '8766'},
+        'vault': {'path': '', 'queue_file': 'References to Capture.md'},
     })
     cp.read(CONFIG_PATH, encoding='utf-8-sig')  # utf-8-sig: Windows Notepad may add a BOM
     app_pw_raw, app_pw_src = _resolve_secret('SCHOLAR_APP_PASSWORD', cp['gmail']['app_password'], 'gmail_app_password')
@@ -166,6 +167,8 @@ def load_config():
         'openalex_key': oa_key,
         'openalex_key_source': oa_src,
         'port': cp['review'].getint('port'),
+        'vault_path': os.path.expanduser(os.environ.get('SCHOLAR_VAULT_PATH') or cp['vault']['path'].strip()),
+        'vault_queue_file': cp['vault']['queue_file'].strip() or 'References to Capture.md',
     }
 
 
@@ -421,6 +424,12 @@ CREATE TABLE IF NOT EXISTS paper_scores(  -- interest model: how well each paper
   paper_id INTEGER PRIMARY KEY REFERENCES papers(paper_id) ON DELETE CASCADE,
   score REAL NOT NULL,
   top_pct REAL NOT NULL                -- 1 = in the best-matching 1% of all papers
+);
+CREATE TABLE IF NOT EXISTS captures(
+  paper_id INTEGER PRIMARY KEY REFERENCES papers(paper_id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  target TEXT NOT NULL DEFAULT '',
+  captured_at TEXT
 );
 """
 
@@ -1048,6 +1057,7 @@ SHORTCUT_ACTIONS = [
     ('forward', 'Forward (next paper)', ['KeyF', 'ArrowRight']),
     ('open', 'Open the paper', ['KeyE', 'KeyO']),
     ('pdf', 'Open arXiv PDF', ['KeyP']),
+    ('queue', 'Queue to Vault', ['KeyQ']),
     ('undo', 'Undo last decision', ['KeyU', 'KeyZ']),
     ('abstract', 'Show / hide the full abstract', ['KeyA']),
     ('mentions', 'Show / hide Scholar mentions', ['KeyM']),
@@ -1134,7 +1144,7 @@ def delete_follow(conn, data):
     with conn:
         if data.get('delete_papers'):
             ids = [(pid,) for pid, st in follow_only_papers(conn, aid) if st not in ('Interested', 'Maybe')]
-            for table in ('paper_scores', 'decisions', 'aliases', 'mentions'):
+            for table in ('captures', 'paper_scores', 'decisions', 'aliases', 'mentions'):
                 conn.executemany('DELETE FROM %s WHERE paper_id=?' % table, ids)
             conn.executemany('DELETE FROM papers WHERE paper_id=?', ids)
             deleted = len(ids)
@@ -1490,9 +1500,11 @@ def extract_ids(row, aliases=None):
 def review_data(conn):
     rows = conn.execute("""
         SELECT p.*, d.status, d.priority, d.notes,
+               c.kind AS capture_kind, c.captured_at AS captured_at,
                (SELECT COUNT(*) FROM mentions m WHERE m.paper_id=p.paper_id) AS n_mentions
         FROM papers p
         LEFT JOIN decisions d ON d.paper_id=p.paper_id
+        LEFT JOIN captures c ON c.paper_id=p.paper_id
         ORDER BY p.paper_id""").fetchall()
     reasons = paper_reasons(conn)
     match = dict(conn.execute('SELECT paper_id, top_pct FROM paper_scores'))
@@ -1531,6 +1543,8 @@ def review_data(conn):
             'notes': r['notes'] or '',
             'match': match.get(r['paper_id']),
             'firstPosted': posted.get(r['paper_id'], ''),
+            'captureKind': r['capture_kind'] or '',
+            'capturedAt': r['captured_at'] or '',
         })
     followed = {}
     for rs in reasons.values():
@@ -1564,6 +1578,199 @@ def tail_server_log(lines=120):
         return ''.join(content[-lines:])
     except OSError:
         return ''
+
+
+def _get_paper_row(conn, pid):
+    row = conn.execute(
+        'SELECT p.*, d.status, d.priority, d.notes FROM papers p '
+        'LEFT JOIN decisions d ON d.paper_id=p.paper_id WHERE p.paper_id=?', (pid,)
+    ).fetchone()
+    if not row:
+        raise ValueError('Unknown paper')
+    aliases = [a[0] for a in conn.execute('SELECT alias FROM aliases WHERE paper_id=?', (pid,))]
+    return row, extract_ids(row, aliases)
+
+
+def queue_to_vault(cfg, conn, data):
+    vault = cfg.get('vault_path')
+    if not vault or not os.path.isdir(vault):
+        raise RuntimeError('Vault path is not configured or does not exist. Set [vault] path in config.ini.')
+    try:
+        pid = int(data.get('key'))
+    except (TypeError, ValueError):
+        raise ValueError('Invalid paper')
+    row, ids = _get_paper_row(conn, pid)
+    qpath = os.path.join(vault, cfg.get('vault_queue_file') or 'References to Capture.md')
+    existing = ''
+    if os.path.isfile(qpath):
+        with open(qpath, 'r', encoding='utf-8') as f:
+            existing = f.read()
+    already = False
+    if ids['doi'] and ids['doi'].lower() in existing.lower():
+        already = True
+    elif ids['arxivId'] and ids['arxivId'].lower() in existing.lower():
+        already = True
+    else:
+        t_norm = norm(row['title'])
+        for m in re.finditer(r'^- \[[ xX]\] \*\*(.+?)\*\*', existing, re.M):
+            if norm(m.group(1)) == t_norm:
+                already = True
+                break
+    if not already:
+        today = datetime.now().date().isoformat()
+        heading = '### Scholar Reviewer (%s)' % today
+        lines = ['- [ ] **%s**' % row['title']]
+        if ids['doi']:
+            lines.append('  - DOI: %s' % ids['doi'])
+        if ids['arxivId']:
+            lines.append('  - arXiv: %s' % ids['arxivId'])
+        meta_bits = []
+        if row['authors']:
+            meta_bits.append(row['authors'])
+        if row['year']:
+            meta_bits.append('(%s)' % row['year'])
+        if row['publication'] and row['publication'] != row['year']:
+            meta_bits.append(row['publication'])
+        summary = ' '.join(meta_bits)
+        note_text = (data.get('notes') if data.get('notes') is not None else row['notes']) or ''
+        if note_text.strip():
+            summary = (summary + '. ' if summary else '') + note_text.strip().replace('\n', ' ')
+        if summary:
+            lines.append('  - %s' % summary)
+        if row['url'] and not ids['doi'] and not ids['arxivId']:
+            lines.append('  - URL: %s' % row['url'])
+        entry = '\n'.join(lines) + '\n'
+        with open(qpath, 'a', encoding='utf-8') as f:
+            if existing and not existing.endswith('\n'):
+                f.write('\n')
+            if heading not in existing:
+                f.write('\n%s\n\n' % heading)
+            f.write(entry)
+    with conn:
+        conn.execute(
+            'INSERT INTO captures(paper_id, kind, target, captured_at) VALUES(?,?,?,?) '
+            'ON CONFLICT(paper_id) DO UPDATE SET kind=excluded.kind, target=excluded.target, captured_at=excluded.captured_at',
+            (pid, 'queue', qpath, utcnow()),
+        )
+    return {'ok': True, 'alreadyQueued': already, 'target': qpath}
+
+
+def _split_creators(authors_str):
+    creators = []
+    for raw in re.split(r',\s*|\s+and\s+', str(authors_str or '')):
+        name = raw.strip().strip('…').strip('.')
+        if not name or name.lower() in ('et al', 'others'):
+            continue
+        parts = name.split()
+        if len(parts) == 1:
+            creators.append({'creatorType': 'author', 'name': parts[0]})
+        else:
+            creators.append({'creatorType': 'author', 'firstName': ' '.join(parts[:-1]), 'lastName': parts[-1]})
+    return creators or [{'creatorType': 'author', 'name': 'Unknown'}]
+
+
+def build_zotero_record(cfg, row, ids):
+    item = {
+        'itemType': 'journalArticle',
+        'title': row['title'],
+        'date': row['year'] or str(datetime.now().year),
+        'creators': _split_creators(row['authors']),
+    }
+    if ids['doi'] and not ids['doi'].startswith('10.48550/arxiv.'):
+        item['DOI'] = ids['doi']
+    if row['publication']:
+        pub = re.sub(r',?\s*\b(?:19|20)\d{2}\b\s*$', '', row['publication']).strip(' ,-')
+        if pub:
+            item['publicationTitle'] = pub
+    if row['url']:
+        item['url'] = row['url']
+    elif ids['arxivUrl']:
+        item['url'] = ids['arxivUrl']
+    if row['abstract']:
+        item['abstractNote'] = row['abstract']
+    if ids['arxivId']:
+        item['extra'] = 'arXiv: ' + ids['arxivId']
+        if not item.get('DOI'):
+            item['itemType'] = 'preprint'
+    if item.get('DOI'):
+        try:
+            url = 'https://api.crossref.org/works/' + urllib.parse.quote(item['DOI'], safe='/')
+            if cfg.get('contact_email'):
+                url += '?mailto=' + urllib.parse.quote(cfg['contact_email'])
+            code, body = http_get(url, contact=cfg.get('contact_email', ''))
+            if code == 200:
+                msg = (json.loads(body) or {}).get('message') or {}
+                if msg.get('title'):
+                    item['title'] = plain(msg['title'][0]) or item['title']
+                if msg.get('author'):
+                    cs = []
+                    for a in msg['author']:
+                        if a.get('family'):
+                            cs.append({'creatorType': 'author', 'firstName': a.get('given', ''), 'lastName': a['family']})
+                        elif a.get('name'):
+                            cs.append({'creatorType': 'author', 'name': a['name']})
+                    if cs:
+                        item['creators'] = cs
+                if msg.get('container-title'):
+                    item['publicationTitle'] = msg['container-title'][0]
+                if msg.get('volume'):
+                    item['volume'] = str(msg['volume'])
+                if msg.get('issue'):
+                    item['issue'] = str(msg['issue'])
+                if msg.get('page'):
+                    item['pages'] = str(msg['page'])
+                for dk in ('published-print', 'published-online', 'issued', 'created'):
+                    parts = ((msg.get(dk) or {}).get('date-parts') or [[]])[0]
+                    if parts and parts[0]:
+                        item['date'] = str(parts[0])
+                        break
+        except Exception:
+            pass
+    rec = {'item': item}
+    if ids['arxivId']:
+        rec['arxiv'] = ids['arxivId']
+    else:
+        rec['no_pdf'] = True
+    return rec
+
+
+def capture_to_zotero(cfg, conn, data):
+    vault = cfg.get('vault_path')
+    if not vault or not os.path.isdir(vault):
+        raise RuntimeError('Vault path is not configured or does not exist. Set [vault] path in config.ini.')
+    script = os.path.join(vault, 'scripts', 'zotero_capture.py')
+    if not os.path.isfile(script):
+        raise RuntimeError('zotero_capture.py not found at %s' % script)
+    try:
+        pid = int(data.get('key'))
+    except (TypeError, ValueError):
+        raise ValueError('Invalid paper')
+    row, ids = _get_paper_row(conn, pid)
+    rec = build_zotero_record(cfg, row, ids)
+    cap_dir = os.path.join(HERE, 'captures')
+    os.makedirs(cap_dir, exist_ok=True)
+    manifest = os.path.join(cap_dir, 'paper-%d.json' % pid)
+    with open(manifest, 'w', encoding='utf-8') as f:
+        json.dump([rec], f, indent=2, ensure_ascii=False)
+    proc = subprocess.run(
+        [sys.executable, script, manifest, '--apply'],
+        cwd=vault,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    out = (proc.stdout or '').strip()
+    err = (proc.stderr or '').strip()
+    if proc.returncode != 0:
+        msg = (err or out or ('zotero_capture.py exited with code %d' % proc.returncode))
+        raise RuntimeError(msg[:1200])
+    with conn:
+        conn.execute(
+            'INSERT INTO captures(paper_id, kind, target, captured_at) VALUES(?,?,?,?) '
+            'ON CONFLICT(paper_id) DO UPDATE SET kind=excluded.kind, target=excluded.target, captured_at=excluded.captured_at',
+            (pid, 'zotero', manifest, utcnow()),
+        )
+    return {'ok': True, 'output': out[:1200]}
 
 
 def _bibtex_escape(s):
@@ -1781,9 +1988,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == '/api/config':
                 cfg = load_config()
+                vpath = cfg.get('vault_path') or ''
+                vready = bool(vpath and os.path.isdir(vpath))
+                zready = bool(vready and os.path.isfile(os.path.join(vpath, 'scripts', 'zotero_capture.py')))
                 return self._send(200, {'configured': gmail_ready(cfg), 'user': cfg['user'],
                                         'auto': cfg['auto'], 'dailyTime': cfg['daily_time'],
-                                        'archive': cfg['archive']})
+                                        'archive': cfg['archive'],
+                                        'vaultPath': vpath, 'vaultQueueFile': cfg.get('vault_queue_file') or '',
+                                        'vaultReady': vready, 'zoteroReady': zready})
             return self._send(404, {'error': 'Not found'})
         except ValueError as e:
             return self._send(400, {'error': str(e)})
@@ -1823,6 +2035,18 @@ class Handler(BaseHTTPRequestHandler):
                 conn = db()
                 try:
                     return self._send(200, clear_errors(conn))
+                finally:
+                    conn.close()
+            if self.path == '/api/vault/queue':
+                conn = db()
+                try:
+                    return self._send(200, queue_to_vault(load_config(), conn, data))
+                finally:
+                    conn.close()
+            if self.path == '/api/vault/capture':
+                conn = db()
+                try:
+                    return self._send(200, capture_to_zotero(load_config(), conn, data))
                 finally:
                     conn.close()
             jobs = {'scan': scan_job, 'abstracts': abstracts_job, 'init': init_job, 'daily': daily_job,
@@ -1976,6 +2200,7 @@ def cmd_status():
         print('  %-15s %d' % ('Unreviewed:', q('SELECT COUNT(*) FROM papers WHERE paper_id NOT IN (SELECT paper_id FROM decisions)')))
         for r in conn.execute('SELECT abstract_status, COUNT(*) FROM papers GROUP BY abstract_status'):
             print('Abstracts %-13s %d' % (r[0] + ':', r[1]))
+        print('Queued/Captured: %d' % q('SELECT COUNT(*) FROM captures'))
         print('Errors logged:   %d' % q('SELECT COUNT(*) FROM errors'))
     finally:
         conn.close()

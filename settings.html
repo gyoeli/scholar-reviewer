@@ -76,6 +76,11 @@ pre.logbox{background:var(--bg);border:1px solid var(--line);border-radius:8px;p
 </div>
 
 <div class="panel">
+  <h2>Obsidian Vault &amp; Zotero Integration</h2>
+  <div id="vaultInfo" class="muted">Checking...</div>
+</div>
+
+<div class="panel">
   <h2>Google Scholar alert emails</h2>
   <p class="muted">Which Scholar alerts you receive is set in Google Scholar itself:
   <a href="https://scholar.google.com/scholar_alerts?view_op=list_alerts" target="_blank" rel="noopener noreferrer">manage your Scholar alerts</a>. The <b>Scan Scholar emails</b> button on the main page imports whatever they send.</p>
@@ -225,6 +230,17 @@ async function poll(){
     if(s.error){el.className='error';el.textContent='Stopped: '+s.error;}
     else{el.className='good';el.textContent='Done: '+(p.fetched||0)+' papers checked, '+(p.papers||0)+' new in your list.'+(p.stopped?' Stopped early: '+p.stopped:'')+' Refresh the papers page to see them.';}
     load();}}
+async function loadVaultInfo(){
+  try{
+    const c=await api('/api/config');
+    if(c.vaultReady){
+      $('vaultInfo').innerHTML=`<span class="good">Connected</span> · Vault: <code>${esc(c.vaultPath)}</code> · Queue file: <code>${esc(c.vaultQueueFile)}</code>`+
+        (c.zoteroReady?' · <span class="good">zotero_capture.py ready</span>':' · <span class="warn">zotero_capture.py not found</span>');
+    }else{
+      $('vaultInfo').innerHTML='Not configured. Set <code>[vault] path = /path/to/your/vault</code> in <code>config.ini</code>.';
+    }
+  }catch(e){$('vaultInfo').textContent='Could not check vault config: '+e.message;}
+}
 async function loadDiagnostics(){
   try{
     const e=await api('/api/errors');
@@ -240,5 +256,5 @@ async function clearErrs(){
   try{await api('/api/errors/clear',{});await loadDiagnostics();}
   catch(e){alert('Could not clear errors: '+e.message);}
 }
-load();loadDiagnostics();poll();loadKeys();
+load();loadVaultInfo();loadDiagnostics();poll();loadKeys();
 </script></body></html>

@@ -139,6 +139,7 @@ function renderMath(){
   for(const id of ['pTitle','abstract']){const el=$(id);if(el)try{window.renderMathInElement(el,opts);}catch(e){}}
 }
 function prioBadge(pr){if(!pr)return '';const cls=pr==='High'?'high':pr==='Medium'?'med':'low';return `<span class="badge ${cls}">${esc(pr)}</span>`;}
+function capBadge(p){if(!p.captureKind)return '';return `<span class="badge cap">${p.captureKind==='zotero'?'Captured in Zotero ✓':'Queued to Vault ✓'}</span>`;}
 function render(){
   saveNav();stats();updateUndoBtn();const p=current(),req=++requestId;
   if(!p){$('paper').innerHTML=all.length?'<h3>No papers in this category/filter.</h3>':`<h3>No papers yet.</h3><p class="muted">${initDone?'Press Scan to import your Scholar alerts.':'Follow the steps above to connect Gmail and import your alerts.'}</p>`;return;}
@@ -148,10 +149,13 @@ function render(){
   const where=$('filter').value==='unreviewed'
     ?(i>=0?n(visible.length)+' left to review':'Already reviewed')+' · '+n(done)+' of '+n(all.length)+' done'
     :(i>=0?'Paper '+n(i+1)+' of '+n(visible.length):'No longer in this list');
-  $('paper').innerHTML=`<div class="muted">${where} · <span class="behind">${daysBehindText(p)}</span> · ${matchHtml(p)}${p.mentions} mention${p.mentions==1?'':'s'} · first seen ${esc(day(p.firstSeen))}${prioBadge(p.priority)}</div>
+  const vaultBtns=(cfg.vaultReady?`<button class="action-btn vault" id="qVaultBtn" onclick="queueVault()">Queue to Vault${kh('queue')}</button>`:'')+
+    (cfg.zoteroReady?`<button class="action-btn zotero" id="capZotBtn" onclick="captureZotero()">Capture to Zotero</button>`:'');
+  $('paper').innerHTML=`<div class="muted">${where} · <span class="behind">${daysBehindText(p)}</span> · ${matchHtml(p)}${p.mentions} mention${p.mentions==1?'':'s'} · first seen ${esc(day(p.firstSeen))}${prioBadge(p.priority)}${capBadge(p)}</div>
   <div class="title" id="pTitle">${esc(p.title)}</div>
   <div class="muted byline" title="${esc(p.authors)}">${authorsHtml(p)}${p.publication?' · '+esc(p.publication):''}${p.year&&!p.publication.includes(p.year)?' · '+esc(p.year):''}${postedHtml(p)}${p.doi?' · DOI: '+esc(p.doi):''}</div>
-  <p class="links">${url?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open paper${kh('open')}</a>`:'<a style="visibility:hidden">Open paper</a>'}${arx?`<a href="${esc(arx)}" target="_blank" rel="noopener noreferrer">arXiv:${esc(p.arxivId)}</a>`:''}${pdf?`<a href="${esc(pdf)}" target="_blank" rel="noopener noreferrer">PDF${kh('pdf')}</a>`:''}</p>
+  <p class="links">${url?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open paper${kh('open')}</a>`:'<a style="visibility:hidden">Open paper</a>'}${arx?`<a href="${esc(arx)}" target="_blank" rel="noopener noreferrer">arXiv:${esc(p.arxivId)}</a>`:''}${pdf?`<a href="${esc(pdf)}" target="_blank" rel="noopener noreferrer">PDF${kh('pdf')}</a>`:''}${vaultBtns}</p>
+  <div id="capMsg" class="cap-msg muted"></div>
   <h3>Abstract</h3><div class="muted">${esc(p.abstractSource)} · ${esc(p.abstractStatus)}</div>
   <div class="abstract" id="abstract">${esc(p.abstract||'No abstract available yet.')}</div>
   <div class="more"><button class="link" id="moreBtn" onclick="toggleAbstract()">Show more ▾</button></div>
@@ -293,8 +297,34 @@ function setPriority(val){
   const sel=$('priority');if(!sel)return;sel.value=val;
   const p=current();if(!p)return;p.priority=val;
   if(p.status){p.notes=$('notes').value;enqueue({key:p.key,title:p.title,status:p.status,priority:p.priority,notes:p.notes});render();}}
+async function queueVault(){
+  const p=current();if(!p||!cfg.vaultReady)return;
+  const btn=$('qVaultBtn'),msg=$('capMsg');if(btn)btn.disabled=true;
+  if(msg){msg.className='cap-msg muted';msg.textContent='Queueing to References to Capture.md...';}
+  try{
+    const r=await api('/api/vault/queue',{key:p.key,notes:$('notes')?$('notes').value:p.notes});
+    p.captureKind='queue';
+    if(msg){msg.className='cap-msg good';msg.textContent=r.alreadyQueued?'Already in References to Capture.md.':'Added to References to Capture.md ✓';}
+    if(btn)btn.disabled=false;
+  }catch(e){
+    if(msg){msg.className='cap-msg error';msg.textContent='Queue failed: '+e.message;}
+    if(btn)btn.disabled=false;
+  }}
+async function captureZotero(){
+  const p=current();if(!p||!cfg.zoteroReady)return;
+  const btn=$('capZotBtn'),msg=$('capMsg');if(btn)btn.disabled=true;
+  if(msg){msg.className='cap-msg warn';msg.textContent='Capturing to Zotero & Obsidian (requires Zotero + Obsidian running)...';}
+  try{
+    const r=await api('/api/vault/capture',{key:p.key});
+    p.captureKind='zotero';
+    if(msg){msg.className='cap-msg good';msg.textContent='Captured in Zotero & Obsidian ✓ '+(r.output?r.output.split('\n').slice(-1)[0]:'');}
+    if(btn)btn.disabled=false;
+  }catch(e){
+    if(msg){msg.className='cap-msg error';msg.textContent='Zotero capture failed: '+e.message;}
+    if(btn)btn.disabled=false;
+  }}
 function exportList(fmt){window.open('/api/export?format='+encodeURIComponent(fmt)+'&filter='+encodeURIComponent($('filter').value),'_blank','noopener');}
-let cfg={configured:true},lastJob=null;
+let cfg={configured:true,vaultReady:false,zoteroReady:false},lastJob=null;
 async function loadConfig(){
   try{cfg=await api('/api/config');}catch(e){return;}
   $('setup').hidden=cfg.configured;$('initPanel').hidden=!cfg.configured||initDone;$('mainPanel').hidden=!cfg.configured||!initDone;
@@ -338,15 +368,15 @@ function setTheme(t){document.documentElement.dataset.theme=t;try{localStorage.s
   const b=document.getElementById('themeBtn');if(b){b.textContent=t==='light'?'🌙':'☀️';b.title=(t==='light'?'Dark':'Light')+' mode';}}
 function toggleTheme(){setTheme(document.documentElement.dataset.theme==='light'?'dark':'light');}
 addEventListener('storage',e=>{if(e.key==='theme')setTheme(e.newValue==='light'?'light':'dark');});
-let keys={interested:['Digit1','Numpad1'],maybe:['Digit2','Numpad2'],reject:['Digit3','Numpad3'],back:['KeyR','ArrowLeft'],forward:['KeyF','ArrowRight'],open:['KeyE','KeyO'],pdf:['KeyP'],undo:['KeyU','KeyZ'],abstract:['KeyA'],mentions:['KeyM'],theme:['KeyL']};
+let keys={interested:['Digit1','Numpad1'],maybe:['Digit2','Numpad2'],reject:['Digit3','Numpad3'],back:['KeyR','ArrowLeft'],forward:['KeyF','ArrowRight'],open:['KeyE','KeyO'],pdf:['KeyP'],queue:['KeyQ'],undo:['KeyU','KeyZ'],abstract:['KeyA'],mentions:['KeyM'],theme:['KeyL']};
 const keyActions={interested:()=>decide('Interested'),maybe:()=>decide('Maybe'),reject:()=>decide('Not interested'),back:previous,forward:next,
-  open:()=>openLink('url'),pdf:()=>openLink('pdfUrl'),undo:undo,abstract:toggleAbstract,mentions:()=>{const d=$('details');if(d)d.open=!d.open;},theme:toggleTheme};
+  open:()=>openLink('url'),pdf:()=>openLink('pdfUrl'),queue:queueVault,undo:undo,abstract:toggleAbstract,mentions:()=>{const d=$('details');if(d)d.open=!d.open;},theme:toggleTheme};
 function keyLabel(c){const m={ArrowLeft:'←',ArrowRight:'→',ArrowUp:'↑',ArrowDown:'↓',Backquote:'`',Minus:'-',Equal:'=',BracketLeft:'[',BracketRight:']',Backslash:'\\',Semicolon:';',Quote:"'",Comma:',',Period:'.',Slash:'/',PageUp:'Page Up',PageDown:'Page Down',NumpadAdd:'Num +',NumpadSubtract:'Num −',NumpadMultiply:'Num *',NumpadDivide:'Num /',NumpadDecimal:'Num .'};
   return m[c]||c.replace(/^Key/,'').replace(/^Digit/,'').replace(/^Numpad(\d)$/,'Num $1');}
 const firstKey=a=>(keys[a]||[]).map(keyLabel).find(l=>!/^Num /.test(l))||(keys[a]||[]).map(keyLabel)[0]||'';
 const kh=a=>firstKey(a)?' ('+firstKey(a)+')':'';            // " (E)" after a button name
 const kp=a=>firstKey(a)?firstKey(a)+' · ':'';               // "1 · " before a decision button name
-function keyHelp(){const names={interested:'Interested',maybe:'Maybe',reject:'Reject',back:'back',forward:'forward',open:'open paper',pdf:'PDF',undo:'undo',abstract:'full abstract',mentions:'mentions',theme:'dark/light'};
+function keyHelp(){const names={interested:'Interested',maybe:'Maybe',reject:'Reject',back:'back',forward:'forward',open:'open paper',pdf:'PDF',queue:'queue',undo:'undo',abstract:'full abstract',mentions:'mentions',theme:'dark/light'};
   return Object.keys(names).filter(a=>(keys[a]||[]).length).map(a=>keys[a].map(keyLabel).join(' / ')+' '+names[a]).join(' · ');}
 async function loadKeys(){try{const r=await api('/api/shortcuts'),k={};r.actions.forEach(a=>k[a.id]=a.keys);
   if(JSON.stringify(k)!==JSON.stringify(keys)){keys=k;if(current()&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))render();}}catch(e){}}

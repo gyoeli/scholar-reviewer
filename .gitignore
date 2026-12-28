@@ -9,6 +9,7 @@
 !/config.example.ini
 !/launch.sh
 !/install.sh
+!/uninstall.sh
 !/LICENSE
 !/.gitattributes
 !/start.bat

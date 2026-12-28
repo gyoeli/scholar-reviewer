@@ -2152,6 +2152,64 @@ def capture_to_zotero(cfg, conn, data):
     return {'ok': True, 'output': out[:1200]}
 
 
+def sync_vault_literature(cfg, conn):
+    """Match papers in scholar.db against Work-Vault/literature/*.md: mark as captured in Zotero and Interested if unreviewed."""
+    vault = cfg.get('vault_path') or ''
+    lit_dir = os.path.join(vault, 'literature') if vault else ''
+    if not lit_dir or not os.path.isdir(lit_dir):
+        return {'matched': 0, 'marked_interested': 0}
+    lit_arxiv, lit_doi, lit_title = {}, {}, {}
+    for fn in os.listdir(lit_dir):
+        if not fn.endswith('.md'):
+            continue
+        path = os.path.join(lit_dir, fn)
+        try:
+            with open(path, 'r', encoding='utf-8', errors='ignore') as f:
+                txt = f.read(4000)
+        except OSError:
+            continue
+        for m in re.finditer(r'(?:arxiv[:/\s]+|arxiv\.org/(?:abs|pdf|html)/|10\.48550/arxiv\.)(\d{4}\.\d{4,5}|[a-z-]+/\d{7})', txt, re.I):
+            lit_arxiv[m.group(1).lower()] = path
+        for m in re.finditer(r'10\.\d{4,9}/[^\s\])\"\'<>]+', txt, re.I):
+            d = re.sub(r'[.,;)\]]+$', '', m.group(0)).lower()
+            lit_doi[d] = path
+        hm = re.search(r'^#\s+(.+)$', txt, re.M)
+        if hm:
+            lit_title[norm(hm.group(1))] = path
+    rows = conn.execute(
+        'SELECT p.paper_id, p.canonical_key, p.title, p.url, p.publication, d.status, c.kind '
+        'FROM papers p LEFT JOIN decisions d ON d.paper_id=p.paper_id '
+        'LEFT JOIN captures c ON c.paper_id=p.paper_id'
+    ).fetchall()
+    aliases_map = paper_aliases_map(conn)
+    matched = marked = 0
+    now = utcnow()
+    with conn:
+        for r in rows:
+            pid = r['paper_id']
+            ids = extract_ids(r, aliases_map.get(pid))
+            aid = (ids['arxivId'] or '').lower()
+            d = (ids['doi'] or '').lower()
+            tn = norm(r['title'])
+            note = (lit_arxiv.get(aid) if aid else None) or (lit_doi.get(d) if d else None) or lit_title.get(tn)
+            if not note:
+                continue
+            matched += 1
+            if r['kind'] != 'zotero':
+                conn.execute(
+                    'INSERT INTO captures(paper_id, kind, target, captured_at) VALUES(?,?,?,?) '
+                    'ON CONFLICT(paper_id) DO UPDATE SET kind=excluded.kind, target=excluded.target, captured_at=excluded.captured_at',
+                    (pid, 'zotero', note, now),
+                )
+            if not r['status']:
+                conn.execute(
+                    'INSERT OR IGNORE INTO decisions(paper_id, status, priority, notes, reviewed_at) VALUES(?,?,?,?,?)',
+                    (pid, 'Interested', '', 'Already in Work-Vault/literature/', now),
+                )
+                marked += 1
+    return {'matched': matched, 'marked_interested': marked}
+
+
 def _bibtex_escape(s):
     return str(s or '').replace('{', '\\{').replace('}', '\\}')
 
@@ -2473,16 +2531,25 @@ def miyo_job(cb):
 
 def train_job(cb):
     cb({'phase': 'train'})
+    cfg = load_config()
     conn = db()
     try:
-        return dict(train_model(conn), phase='train-done')
+        sync_vault_literature(cfg, conn)
+        return dict(train_model(conn, cfg), phase='train-done')
     finally:
         conn.close()
 
 
 def scan_job(cb):
+    cfg = load_config()
     try:
-        return dict(run_scan(load_config(), phased(cb, 'scan')), phase='scan')
+        res = dict(run_scan(cfg, phased(cb, 'scan')), phase='scan')
+        conn = db()
+        try:
+            sync_vault_literature(cfg, conn)
+        finally:
+            conn.close()
+        return res
     finally:
         retrain_model_async()
 
@@ -2499,6 +2566,11 @@ def follows_job(cb):
     cfg = load_config()
     f = run_follows(cfg, phased(cb, 'follows'))
     a = run_abstracts(cfg, phased(cb, 'abstracts')) if not f.get('stopped') else {}
+    conn = db()
+    try:
+        sync_vault_literature(cfg, conn)
+    finally:
+        conn.close()
     retrain_model_async(force=True)  # abstracts changed: rescore
     return dict(f, abstracts=a, phase='follows-done')
 
@@ -2524,6 +2596,11 @@ def daily_job(cb):
             scan_error = e
     f = run_follows(cfg, phased(cb, 'follows'))
     a = run_abstracts(cfg, phased(cb, 'abstracts'))
+    conn = db()
+    try:
+        sync_vault_literature(cfg, conn)
+    finally:
+        conn.close()
     retrain_model_async(force=True)
     if scan_error:
         raise scan_error
@@ -2727,9 +2804,12 @@ def main(argv=None):
             conn = db()
             try:
                 t0 = time.time()
+                sync = sync_vault_literature(cfg, conn)
                 st = train_model(conn, cfg)
             finally:
                 conn.close()
+            if sync['marked_interested']:
+                print('Synced Work-Vault/literature/: %d matched, %d newly marked Interested.' % (sync['matched'], sync['marked_interested']))
             if st['trained']:
                 print('Trained (%s, %d KB notes, %d decisions / %d Interested); scored %d papers in %.1f s.' % (
                     st.get('mode', ''), st.get('kb_notes', 0), st['decisions'], st['interested'], st['papers'], time.time() - t0))

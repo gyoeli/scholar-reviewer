@@ -85,7 +85,7 @@ function filtered(){
   const f=$('filter').value,pf=$('prioFilter').value,rf=$('personFilter').value,s=$('sort').value;
   const q=($('searchBox').value||'').trim().toLowerCase();
   visible=all.filter(p=>{
-    const okStatus=f==='all'||(f==='unreviewed'&&!p.status)||(f==='interested'&&p.status==='Interested')||(f==='interested_uncaptured'&&p.status==='Interested'&&p.captureKind!=='zotero')||(f==='maybe'&&p.status==='Maybe')||(f==='rejected'&&p.status==='Not interested');
+    const okStatus=f==='all'||(f==='unreviewed'&&!p.status&&p.captureKind!=='zotero')||(f==='interested'&&p.status==='Interested')||(f==='interested_uncaptured'&&p.status==='Interested'&&p.captureKind!=='zotero')||(f==='maybe'&&p.status==='Maybe')||(f==='rejected'&&p.status==='Not interested');
     if(!okStatus)return false;
     if(pf!=='all'){if(pf==='none'?p.priority:p.priority!==pf)return false;}
     if(rf!=='all'){if(!(p.reasons||[]).some(r=>r.person===rf))return false;}

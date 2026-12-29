@@ -411,7 +411,8 @@ CREATE TABLE IF NOT EXISTS decisions(
   status TEXT NOT NULL CHECK(status IN ('Interested','Maybe','Not interested')),
   priority TEXT NOT NULL DEFAULT '',
   notes TEXT NOT NULL DEFAULT '',
-  reviewed_at TEXT
+  reviewed_at TEXT,
+  rating INTEGER
 );
 CREATE TABLE IF NOT EXISTS errors(
   error_id INTEGER PRIMARY KEY,
@@ -468,6 +469,9 @@ def db():
     cols = {r[1] for r in conn.execute('PRAGMA table_info(paper_scores)')}
     if 'kb_terms' not in cols:
         conn.execute("ALTER TABLE paper_scores ADD COLUMN kb_terms TEXT NOT NULL DEFAULT ''")
+    dcols = {r[1] for r in conn.execute('PRAGMA table_info(decisions)')}
+    if 'rating' not in dcols:
+        conn.execute('ALTER TABLE decisions ADD COLUMN rating INTEGER')
     return conn
 
 
@@ -1077,9 +1081,8 @@ def clean_follow(data):
 # Keyboard shortcuts for the review page, edited on the Settings page. Keys are KeyboardEvent.code values
 # (physical keys, so they work with any keyboard layout, e.g. Hebrew). Several keys per action.
 SHORTCUT_ACTIONS = [
-    ('interested', 'Interested', ['Digit1', 'Numpad1']),
-    ('maybe', 'Maybe', ['Digit2', 'Numpad2']),
-    ('reject', 'Reject', ['Digit3', 'Numpad3']),
+    ('maybe', 'Maybe', ['Minus', 'NumpadSubtract']),
+    ('reject', 'Reject', ['Digit0', 'Numpad0']),
     ('back', 'Back (previous paper)', ['KeyR', 'ArrowLeft']),
     ('forward', 'Forward (next paper)', ['KeyF', 'ArrowRight']),
     ('open', 'Open the paper', ['KeyE', 'KeyO']),
@@ -1698,7 +1701,7 @@ def train_model(conn, cfg=None):
     """Score every paper using the Knowledge-Bank prior blended with logistic regression on decisions."""
     cfg = cfg or load_config()
     reasons = paper_reasons(conn)
-    rows = conn.execute("""SELECT p.paper_id, p.title, coalesce(p.abstract, p.snippet, ''), p.authors, d.status
+    rows = conn.execute("""SELECT p.paper_id, p.title, coalesce(p.abstract, p.snippet, ''), p.authors, d.status, d.rating
                            FROM papers p LEFT JOIN decisions d USING(paper_id)""").fetchall()
     if not rows:
         return {'trained': False, 'reason': 'no papers in database'}
@@ -1736,13 +1739,16 @@ def train_model(conn, cfg=None):
                     break
             kb_terms_map[pid] = ' · '.join(chosen)
 
-    # 2. Logistic regression on user decisions (when enough labels exist)
+    # 2. Logistic regression on user decisions (when enough labels exist; 1-9 ratings weight positives)
     feats = {r[0]: model_features(r[1], r[2], r[3], reasons.get(r[0], [])) for r in rows}
-    train = [(feats[r[0]], 1 if r[4] == 'Interested' else 0) for r in rows if r[4]]
-    yes = sum(y for _, y in train)
+    train = [
+        (feats[r[0]], 1 if r[4] == 'Interested' else 0, (r[5] / 5.0) if (r[4] == 'Interested' and r[5]) else 1.0)
+        for r in rows if r[4]
+    ]
+    yes = sum(y for _, y, _ in train)
     lr_scores = {}
     if yes >= MODEL_MIN_YES and len(train) - yes >= MODEL_MIN_NO:
-        df = collections.Counter(w for f, _ in train for w in f)
+        df = collections.Counter(w for f, _, _ in train for w in f)
         idf = {w: math.log(len(train) / c) for w, c in df.items() if c >= 2}
 
         def vec(f):
@@ -1750,16 +1756,18 @@ def train_model(conn, cfg=None):
             n = math.sqrt(sum(x * x for x in v.values())) or 1
             return {w: x / n for w, x in v.items()}
 
-        data = [(vec(f), y) for f, y in train]
-        wpos = (len(data) - yes) / yes
+        data = [(vec(f), y, sw) for f, y, sw in train]
+        pos_w_sum = sum(sw for _, y, sw in data if y) or 1.0
+        neg_w_sum = sum(sw for _, y, sw in data if not y) or 1.0
+        wpos = neg_w_sum / pos_w_sum
         rnd = random.Random(1)
         W, b, lr, lam = collections.defaultdict(float), 0.0, 0.5, 1e-4
         for _ in range(30):
             rnd.shuffle(data)
-            for v, y in data:
+            for v, y, sw in data:
                 z = b + sum(W[w] * x for w, x in v.items())
                 p = 1 / (1 + math.exp(-max(-30.0, min(30.0, z))))
-                g = (p - y) * (wpos if y else 1)
+                g = (p - y) * sw * (wpos if y else 1.0)
                 b -= lr * g * 0.1
                 for w, x in v.items():
                     W[w] -= lr * (g * x + lam * W[w])
@@ -1875,7 +1883,7 @@ def extract_ids(row, aliases=None):
 
 def review_data(conn):
     rows = conn.execute("""
-        SELECT p.*, d.status, d.priority, d.notes,
+        SELECT p.*, d.status, d.priority, d.notes, d.rating,
                c.kind AS capture_kind, c.captured_at AS captured_at,
                (SELECT COUNT(*) FROM mentions m WHERE m.paper_id=p.paper_id) AS n_mentions
         FROM papers p
@@ -1918,6 +1926,7 @@ def review_data(conn):
             'lastSeen': r['last_seen'] or '',
             'status': r['status'] or '',
             'priority': r['priority'] or '',
+            'rating': r['rating'],
             'notes': r['notes'] or '',
             'match': match.get(r['paper_id']),
             'kbTerms': kb_terms.get(r['paper_id'], ''),
@@ -2242,6 +2251,8 @@ def export_papers(conn, fmt='bibtex', status_filter='interested'):
                 lines.append('  - arXiv: %s' % p['arxivId'])
             if p['url']:
                 lines.append('  - URL: %s' % p['url'])
+            if p.get('rating'):
+                lines.append('  - Rating: %s/9' % p['rating'])
             if p['priority']:
                 lines.append('  - Priority: %s' % p['priority'])
             if p['notes']:
@@ -2281,14 +2292,26 @@ def save_decision(conn, data):
     if not conn.execute('SELECT 1 FROM papers WHERE paper_id=?', (pid,)).fetchone():
         raise ValueError('Unknown paper')
     status = data.get('status') or ''
+    rating = data.get('rating')
+    if rating in ('', None):
+        rating = None
+    else:
+        try:
+            rating = int(rating)
+            if not 1 <= rating <= 9:
+                raise ValueError
+        except (TypeError, ValueError):
+            raise ValueError('Rating must be 1..9')
+    if status != 'Interested':
+        rating = None
     with conn:
         if status == '':
             conn.execute('DELETE FROM decisions WHERE paper_id=?', (pid,))
         elif status in STATUSES:
-            conn.execute('INSERT INTO decisions(paper_id,status,priority,notes,reviewed_at) VALUES(?,?,?,?,?) '
+            conn.execute('INSERT INTO decisions(paper_id,status,priority,notes,reviewed_at,rating) VALUES(?,?,?,?,?,?) '
                          'ON CONFLICT(paper_id) DO UPDATE SET status=excluded.status,priority=excluded.priority,'
-                         'notes=excluded.notes,reviewed_at=excluded.reviewed_at',
-                         (pid, status, str(data.get('priority') or ''), str(data.get('notes') or ''), utcnow()))
+                         'notes=excluded.notes,reviewed_at=excluded.reviewed_at,rating=excluded.rating',
+                         (pid, status, str(data.get('priority') or ''), str(data.get('notes') or ''), utcnow(), rating))
         else:
             raise ValueError('Invalid status')
     return {'ok': True}

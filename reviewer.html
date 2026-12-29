@@ -15,8 +15,30 @@ input[type=search]{flex:1;min-width:190px;background:var(--bg);color:var(--text)
 .action-btn{background:var(--btn);color:var(--text);border:1px solid var(--btn-border);padding:8px 12px;border-radius:8px;cursor:pointer;font:inherit;font-size:13px}
 .action-btn:hover{background:var(--line)}.action-btn:disabled{opacity:.5;cursor:default}
 .action-btn.vault{border-color:#2563eb}.action-btn.zotero{border-color:#7e22ce}
+.split-wrap{position:relative;display:inline-flex;align-items:stretch}
+.split-wrap .action-btn.zotero{border-top-right-radius:0;border-bottom-right-radius:0}
+.split-wrap .split-toggle{border-top-left-radius:0;border-bottom-left-radius:0;border-left:0;padding:8px 9px}
+.split-menu{position:absolute;top:calc(100% + 4px);right:0;min-width:170px;background:var(--panel);border:1px solid var(--line2);border-radius:10px;padding:4px;box-shadow:0 10px 26px rgba(0,0,0,.35);z-index:200;display:flex;flex-direction:column;gap:2px}
+.split-menu[hidden]{display:none}
+.split-menu button{background:none;border:0;color:var(--text);text-align:left;padding:7px 10px;border-radius:6px;cursor:pointer;font:inherit;font-size:13px;display:flex;justify-content:space-between;align-items:center}
+.split-menu button:hover{background:var(--line)}
 .badge{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;font-weight:600;vertical-align:middle;margin-left:4px}
 .badge.high{background:#7f1d1d;color:#fecaca}.badge.med{background:#78350f;color:#fde68a}.badge.low{background:#1e3a5f;color:#bfdbfe}.badge.cap{background:#14532d;color:#bbf7d0}
+.badge.rat-hi{background:#14532d;color:#86efac}.badge.rat-mid{background:#1e3a5f;color:#93c5fd}.badge.rat-lo{background:#374151;color:#d1d5db}
+.rate-bar{margin:16px 0 10px}
+.rate-label{font-size:13px;color:var(--muted);margin-bottom:6px;display:flex;justify-content:space-between}
+.rate-grid{display:grid;grid-template-columns:repeat(9,1fr);gap:6px}
+.rate-grid button{border:0;border-radius:8px;padding:12px 4px;font-weight:bold;cursor:pointer;color:white;font-size:15px}
+.rate-grid button.r1,.rate-grid button.r2,.rate-grid button.r3{background:#1e4d3b}
+.rate-grid button.r4,.rate-grid button.r5,.rate-grid button.r6{background:#166534}
+.rate-grid button.r7,.rate-grid button.r8{background:#15803d}
+.rate-grid button.r9{background:#047857;box-shadow:inset 0 0 0 1px #6ee7b7}
+.rate-grid button:hover{filter:brightness(1.15)}
+.rate-grid button.chosen{outline:3px solid var(--outline);outline-offset:2px;box-shadow:0 0 18px 4px #22c55e}
+.buttons2{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:10px 0 16px}
+.buttons2 button{border:0;border-radius:8px;padding:12px;font-weight:bold;cursor:pointer}
+.buttons2 button.chosen{outline:3px solid var(--outline);outline-offset:2px}
+.buttons2 button.chosen::after{content:' ✓'}
 .cap-msg{margin:4px 0 8px;font-size:13px}
 .kb-match{font-size:13px;color:var(--muted);margin:6px 0 10px}.kb-match b{color:var(--good)}
 .miyo-box{margin:8px 0 12px;font-size:13px}.miyo-list{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
@@ -45,9 +67,9 @@ input[type=search]{flex:1;min-width:190px;background:var(--bg);color:var(--text)
 </div>
 <div class="filter-row">
   <select id="filter" onchange="changeFilter()"><option value="unreviewed">Unreviewed</option><option value="interested">Interested</option><option value="interested_uncaptured">Interested (not captured)</option><option value="maybe">Maybe</option><option value="rejected">Not interested</option><option value="all">All papers</option></select>
-  <select id="prioFilter" onchange="changeFilter()"><option value="all">All priorities</option><option value="High">High</option><option value="Medium">Medium</option><option value="Low">Low</option><option value="none">No priority</option></select>
+  <select id="prioFilter" onchange="changeFilter()"><option value="all">All ratings</option><option value="top">★ 8–9 (Top)</option><option value="high">★ 6–7 (High)</option><option value="mid">★ 4–5 (Mid)</option><option value="low">★ 1–3 (Low)</option><option value="none">Unrated</option></select>
   <select id="personFilter" onchange="changeFilter()"><option value="all">All researchers</option></select>
-  <select id="sort" onchange="changeFilter()"><option value="behind" selected>Most days behind first</option><option value="match">Best match first</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="mentions">Most mentions</option><option value="priority">Priority (High→Low)</option></select>
+  <select id="sort" onchange="changeFilter()"><option value="behind" selected>Most days behind first</option><option value="match">Best match first</option><option value="rating">Rating (9→1)</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="mentions">Most mentions</option></select>
 </div>
 <div class="toolbar">
   <input type="search" id="searchBox" placeholder="Search title, authors, abstract, notes... (/)" oninput="onSearchInput()">
@@ -87,7 +109,14 @@ function filtered(){
   visible=all.filter(p=>{
     const okStatus=f==='all'||(f==='unreviewed'&&!p.status&&p.captureKind!=='zotero')||(f==='interested'&&p.status==='Interested')||(f==='interested_uncaptured'&&p.status==='Interested'&&p.captureKind!=='zotero')||(f==='maybe'&&p.status==='Maybe')||(f==='rejected'&&p.status==='Not interested');
     if(!okStatus)return false;
-    if(pf!=='all'){if(pf==='none'?p.priority:p.priority!==pf)return false;}
+    if(pf!=='all'){
+      const rv=p.rating||0;
+      if(pf==='none'&&rv)return false;
+      if(pf==='top'&&(rv<8))return false;
+      if(pf==='high'&&(rv<6||rv>7))return false;
+      if(pf==='mid'&&(rv<4||rv>5))return false;
+      if(pf==='low'&&(rv<1||rv>3))return false;
+    }
     if(rf!=='all'){if(!(p.reasons||[]).some(r=>r.person===rf))return false;}
     if(q){
       const hay=(p.title+' '+p.authors+' '+p.publication+' '+p.abstract+' '+p.notes+' '+(p.reasons||[]).map(r=>r.person+' '+r.citedWork).join(' ')).toLowerCase();
@@ -101,7 +130,7 @@ function filtered(){
     newest:(a,b)=>b.lastSeen.localeCompare(a.lastSeen)||Number(b.key)-Number(a.key),
     oldest:(a,b)=>a.firstSeen.localeCompare(b.firstSeen)||Number(a.key)-Number(b.key),
     mentions:(a,b)=>b.mentions-a.mentions||b.lastSeen.localeCompare(a.lastSeen),
-    priority:(a,b)=>(PRIO_RANK[b.priority||'']||0)-(PRIO_RANK[a.priority||'']||0)||b.lastSeen.localeCompare(a.lastSeen)
+    rating:(a,b)=>(b.rating||0)-(a.rating||0)||b.lastSeen.localeCompare(a.lastSeen)
   }[s];
   visible.sort(cmp);}
 function onSearchInput(){clearTimeout(searchTimer);searchTimer=setTimeout(changeFilter,150);}
@@ -143,7 +172,11 @@ function renderMath(){
   const opts={delimiters:[{left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false}],throwOnError:false};
   for(const id of ['pTitle','abstract']){const el=$(id);if(el)try{window.renderMathInElement(el,opts);}catch(e){}}
 }
-function prioBadge(pr){if(!pr)return '';const cls=pr==='High'?'high':pr==='Medium'?'med':'low';return `<span class="badge ${cls}">${esc(pr)}</span>`;}
+function ratingBadge(p){
+  if(!p.rating)return '';
+  const cls=p.rating>=7?'rat-hi':p.rating>=4?'rat-mid':'rat-lo';
+  return `<span class="badge ${cls}">★ ${p.rating}/9</span>`;
+}
 function capBadge(p){if(!p.captureKind)return '';return `<span class="badge cap">${p.captureKind==='zotero'?'Captured in Zotero ✓':'Queued to Vault ✓'}</span>`;}
 function render(){
   saveNav();stats();updateUndoBtn();const p=current(),req=++requestId;
@@ -154,9 +187,12 @@ function render(){
   const where=$('filter').value==='unreviewed'
     ?(i>=0?n(visible.length)+' left to review':'Already reviewed')+' · '+n(done)+' of '+n(all.length)+' done'
     :(i>=0?'Paper '+n(i+1)+' of '+n(visible.length):'No longer in this list');
+  const zotMenu=[9,8,7,6,5,4,3,2,1].map(r=>`<button type="button" onclick="captureZotero(${r})"><span>Capture + ★ ${r}</span><span class="muted">${r>=8?'top':r>=6?'high':r>=4?'mid':'mild'}</span></button>`).join('');
   const vaultBtns=(cfg.vaultReady?`<button class="action-btn vault" id="qVaultBtn" onclick="queueVault()">Queue to Vault${kh('queue')}</button>`:'')+
-    (cfg.zoteroReady?`<button class="action-btn zotero" id="capZotBtn" onclick="captureZotero()">Capture to Zotero</button>`:'');
-  $('paper').innerHTML=`<div class="muted">${where} · <span class="behind">${daysBehindText(p)}</span> · ${matchHtml(p)}${p.mentions} mention${p.mentions==1?'':'s'} · first seen ${esc(day(p.firstSeen))}${prioBadge(p.priority)}${capBadge(p)}</div>
+    (cfg.zoteroReady?`<span class="split-wrap"><button class="action-btn zotero" id="capZotBtn" onclick="captureZotero()">Capture to Zotero</button><button class="action-btn zotero split-toggle" id="capZotToggle" type="button" onclick="toggleCapMenu(event)" title="Capture to Zotero with 1–9 rating">▾</button><div class="split-menu" id="capZotMenu" hidden>${zotMenu}</div></span>`:'');
+  const rateBtns=[1,2,3,4,5,6,7,8,9].map(r=>`<button class="r${r}${p.status==='Interested'&&p.rating===r?' chosen':''}" onclick="decide('Interested',${r})" title="Interested (${r}/9)">${r}</button>`).join('');
+  const decLabel=p.status==='Interested'&&p.rating?`Interested (${p.rating}/9)`:(p.status||'Unreviewed');
+  $('paper').innerHTML=`<div class="muted">${where} · <span class="behind">${daysBehindText(p)}</span> · ${matchHtml(p)}${p.mentions} mention${p.mentions==1?'':'s'} · first seen ${esc(day(p.firstSeen))}${ratingBadge(p)}${capBadge(p)}</div>
   <div class="title" id="pTitle">${esc(p.title)}</div>
   <div class="muted byline" title="${esc(p.authors)}">${authorsHtml(p)}${p.publication?' · '+esc(p.publication):''}${p.year&&!p.publication.includes(p.year)?' · '+esc(p.year):''}${postedHtml(p)}${p.doi?' · DOI: '+esc(p.doi):''}</div>
   <p class="links">${url?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open paper${kh('open')}</a>`:'<a style="visibility:hidden">Open paper</a>'}${arx?`<a href="${esc(arx)}" target="_blank" rel="noopener noreferrer">arXiv:${esc(p.arxivId)}</a>`:''}${pdf?`<a href="${esc(pdf)}" target="_blank" rel="noopener noreferrer">PDF${kh('pdf')}</a>`:''}${vaultBtns}</p>
@@ -168,15 +204,18 @@ function render(){
   ${p.kbTerms?`<div class="kb-match"><b>KB match:</b> ${esc(p.kbTerms)}</div>`:''}
   ${cfg.vaultReady?`<div class="miyo-box" id="miyoBox"><span class="muted">Related Vault Notes (Miyo): loading…</span></div>`:''}
   ${whyHtml(p)}
-  <p>Current decision: <b>${esc(p.status||'Unreviewed')}</b> ${p.status?'<button class="link" onclick="decide(\'\')">reset to unreviewed</button>':''}</p>
-  <label>Priority <select id="priority"><option value="">None</option><option>High</option><option>Medium</option><option>Low</option></select></label>
-  <p>Notes</p><textarea id="notes" placeholder="Why is this paper relevant? (N to focus, Esc to leave)"></textarea>
-  <div class="buttons"><button class="yes${p.status==='Interested'?' chosen':''}" onclick="decide('Interested')">${kp('interested')}Interested</button><button class="maybe${p.status==='Maybe'?' chosen':''}" onclick="decide('Maybe')">${kp('maybe')}Maybe</button><button class="no${p.status==='Not interested'?' chosen':''}" onclick="decide('Not interested')">${kp('reject')}Reject</button></div>
+  <p>Current decision: <b>${esc(decLabel)}</b> ${p.status?'<button class="link" onclick="decide(\'\')">reset to unreviewed</button>':''}</p>
+  <p style="margin-bottom:6px">Notes</p><textarea id="notes" placeholder="Why is this paper relevant? (N to focus, Esc to leave)"></textarea>
+  <div class="rate-bar">
+    <div class="rate-label"><span><b>Interested</b> (press 1–9)</span><span>1 mild · 5 solid · 9 must-read</span></div>
+    <div class="rate-grid">${rateBtns}</div>
+  </div>
+  <div class="buttons2"><button class="maybe${p.status==='Maybe'?' chosen':''}" onclick="decide('Maybe')">${kp('maybe')}Maybe</button><button class="no${p.status==='Not interested'?' chosen':''}" onclick="decide('Not interested')">${kp('reject')}Reject</button></div>
   <div class="nav"><button class="secondary" onclick="previous()">← Previous${kh('back')}</button><button class="secondary" onclick="next()">Next${kh('forward')} →</button></div>
-  <p class="muted">${keyHelp()} · 4/5/6/0 priority · / search · N notes · Esc to leave input · <a href="/settings" target="_self">change keys</a></p>`;
+  <p class="muted">1–9 Interested (rating) · ${keyHelp()} · / search · N notes · Esc to leave input · <a href="/settings" target="_self">change keys</a></p>`;
   renderMath();
   setupAbstract();
-  $('priority').value=p.priority||'';$('notes').value=p.notes||'';
+  $('notes').value=p.notes||'';
   if(cfg.vaultReady)loadMiyoRelated(p,req);
   if(expanded)loadMentions(p,req);}
 async function loadMiyoRelated(p,req){
@@ -303,13 +342,13 @@ function celebrate(kind){
     g.fillStyle='#fff';g.strokeStyle='rgba(0,0,0,.55)';g.lineWidth=6;g.strokeText(em+' '+msg+' '+em,W/2,H*0.38);g.fillText(em+' '+msg+' '+em,W/2,H*0.38);
     g.globalAlpha=1;g.textAlign='start';if(f<330)requestAnimationFrame(frame);else end();})();
   return kind;}
-function decide(status){
+function decide(status,rating=null){
   if(loading)return;const p=current();if(!p)return;
-  undoStack.push({key:p.key,title:p.title,prevStatus:p.status,prevPriority:p.priority,prevNotes:p.notes});
+  undoStack.push({key:p.key,title:p.title,prevStatus:p.status,prevPriority:p.priority,prevRating:p.rating??null,prevNotes:p.notes});
   if(undoStack.length>30)undoStack.shift();
   const wasLast=status&&!p.status&&all.filter(x=>!x.status).length===1;
-  p.status=status;p.priority=$('priority').value;p.notes=$('notes').value;
-  enqueue({key:p.key,title:p.title,status,priority:p.priority,notes:p.notes});filtered();
+  p.status=status;p.rating=(status==='Interested')?(rating??p.rating??null):null;p.notes=$('notes')?$('notes').value:p.notes;
+  enqueue({key:p.key,title:p.title,status,priority:p.priority||'',rating:p.rating,notes:p.notes});filtered();
   if(wasLast)celebrate();
   if(!status){render();return;}
   if(pos<history.length-1){pos++;render();return;}
@@ -318,13 +357,9 @@ function undo(){
   if(!undoStack.length||loading)return;
   const u=undoStack.pop(),p=all.find(x=>x.key===u.key);
   if(!p){updateUndoBtn();return;}
-  p.status=u.prevStatus;p.priority=u.prevPriority;p.notes=u.prevNotes;
-  enqueue({key:p.key,title:p.title,status:p.status,priority:p.priority,notes:p.notes});
+  p.status=u.prevStatus;p.priority=u.prevPriority;p.rating=u.prevRating;p.notes=u.prevNotes;
+  enqueue({key:p.key,title:p.title,status:p.status,priority:p.priority||'',rating:p.rating,notes:p.notes});
   filtered();visit(p);}
-function setPriority(val){
-  const sel=$('priority');if(!sel)return;sel.value=val;
-  const p=current();if(!p)return;p.priority=val;
-  if(p.status){p.notes=$('notes').value;enqueue({key:p.key,title:p.title,status:p.status,priority:p.priority,notes:p.notes});render();}}
 async function queueVault(){
   const p=current();if(!p||!cfg.vaultReady)return;
   const btn=$('qVaultBtn'),msg=$('capMsg');if(btn)btn.disabled=true;
@@ -339,14 +374,17 @@ async function queueVault(){
     if(msg){msg.className='cap-msg error';msg.textContent='Queue failed: '+e.message;}
     if(btn)btn.disabled=false;
   }}
-async function captureZotero(){
+function toggleCapMenu(e){e.stopPropagation();const m=$('capZotMenu');if(m)m.hidden=!m.hidden;}
+document.addEventListener('click',()=>{const m=$('capZotMenu');if(m)m.hidden=true;});
+async function captureZotero(rating=null){
+  const m0=$('capZotMenu');if(m0)m0.hidden=true;
   const p=current();if(!p||!cfg.zoteroReady)return;
-  const btn=$('capZotBtn'),msg=$('capMsg');if(btn)btn.disabled=true;
-  if(msg){msg.className='cap-msg warn';msg.textContent='Capturing to Zotero & Obsidian (requires Zotero + Obsidian running)...';}
+  const btn=$('capZotBtn'),tog=$('capZotToggle'),msg=$('capMsg');if(btn)btn.disabled=true;if(tog)tog.disabled=true;
+  if(msg){msg.className='cap-msg warn';msg.textContent='Capturing to Zotero & Obsidian'+(rating?` (★ ${rating}/9)`:'')+' (requires Zotero + Obsidian running)...';}
   try{
     const r=await api('/api/vault/capture',{key:p.key});
     p.captureKind='zotero';
-    if(!p.status){decide('Interested');return;}
+    if(!p.status||rating!==null){decide('Interested',rating??p.rating??null);return;}
     filtered();
     if($('filter').value==='interested_uncaptured'){
       const candidate=visible.find(x=>!history.includes(x.key))||visible[0];
@@ -357,7 +395,7 @@ async function captureZotero(){
     const m=$('capMsg');if(m){m.className='cap-msg good';m.textContent='Captured in Zotero & Obsidian ✓ '+(r.output?r.output.split('\n').slice(-1)[0]:'');}
   }catch(e){
     if(msg){msg.className='cap-msg error';msg.textContent='Zotero capture failed: '+e.message;}
-    if(btn)btn.disabled=false;
+    if(btn)btn.disabled=false;if(tog)tog.disabled=false;
   }}
 function exportList(fmt){window.open('/api/export?format='+encodeURIComponent(fmt)+'&filter='+encodeURIComponent($('filter').value),'_blank','noopener');}
 async function reloadApp(){
@@ -413,15 +451,15 @@ function setTheme(t){document.documentElement.dataset.theme=t;try{localStorage.s
   const b=document.getElementById('themeBtn');if(b){b.textContent=t==='light'?'🌙':'☀️';b.title=(t==='light'?'Dark':'Light')+' mode';}}
 function toggleTheme(){setTheme(document.documentElement.dataset.theme==='light'?'dark':'light');}
 addEventListener('storage',e=>{if(e.key==='theme')setTheme(e.newValue==='light'?'light':'dark');});
-let keys={interested:['Digit1','Numpad1'],maybe:['Digit2','Numpad2'],reject:['Digit3','Numpad3'],back:['KeyR','ArrowLeft'],forward:['KeyF','ArrowRight'],open:['KeyE','KeyO'],pdf:['KeyP'],queue:['KeyQ'],undo:['KeyU','KeyZ'],abstract:['KeyA'],mentions:['KeyM'],theme:['KeyL']};
-const keyActions={interested:()=>decide('Interested'),maybe:()=>decide('Maybe'),reject:()=>decide('Not interested'),back:previous,forward:next,
+let keys={maybe:['Minus','NumpadSubtract'],reject:['Digit0','Numpad0'],back:['KeyR','ArrowLeft'],forward:['KeyF','ArrowRight'],open:['KeyE','KeyO'],pdf:['KeyP'],queue:['KeyQ'],undo:['KeyU','KeyZ'],abstract:['KeyA'],mentions:['KeyM'],theme:['KeyL']};
+const keyActions={maybe:()=>decide('Maybe'),reject:()=>decide('Not interested'),back:previous,forward:next,
   open:()=>openLink('url'),pdf:()=>openLink('pdfUrl'),queue:queueVault,undo:undo,abstract:toggleAbstract,mentions:()=>{const d=$('details');if(d)d.open=!d.open;},theme:toggleTheme};
 function keyLabel(c){const m={ArrowLeft:'←',ArrowRight:'→',ArrowUp:'↑',ArrowDown:'↓',Backquote:'`',Minus:'-',Equal:'=',BracketLeft:'[',BracketRight:']',Backslash:'\\',Semicolon:';',Quote:"'",Comma:',',Period:'.',Slash:'/',PageUp:'Page Up',PageDown:'Page Down',NumpadAdd:'Num +',NumpadSubtract:'Num −',NumpadMultiply:'Num *',NumpadDivide:'Num /',NumpadDecimal:'Num .'};
   return m[c]||c.replace(/^Key/,'').replace(/^Digit/,'').replace(/^Numpad(\d)$/,'Num $1');}
 const firstKey=a=>(keys[a]||[]).map(keyLabel).find(l=>!/^Num /.test(l))||(keys[a]||[]).map(keyLabel)[0]||'';
 const kh=a=>firstKey(a)?' ('+firstKey(a)+')':'';            // " (E)" after a button name
-const kp=a=>firstKey(a)?firstKey(a)+' · ':'';               // "1 · " before a decision button name
-function keyHelp(){const names={interested:'Interested',maybe:'Maybe',reject:'Reject',back:'back',forward:'forward',open:'open paper',pdf:'PDF',queue:'queue',undo:'undo',abstract:'full abstract',mentions:'mentions',theme:'dark/light'};
+const kp=a=>firstKey(a)?firstKey(a)+' · ':'';               // "0 · " before a decision button name
+function keyHelp(){const names={maybe:'Maybe',reject:'Reject',back:'back',forward:'forward',open:'open paper',pdf:'PDF',queue:'queue',undo:'undo',abstract:'full abstract',mentions:'mentions',theme:'dark/light'};
   return Object.keys(names).filter(a=>(keys[a]||[]).length).map(a=>keys[a].map(keyLabel).join(' / ')+' '+names[a]).join(' · ');}
 async function loadKeys(){try{const r=await api('/api/shortcuts'),k={};r.actions.forEach(a=>k[a.id]=a.keys);
   if(JSON.stringify(k)!==JSON.stringify(keys)){keys=k;if(current()&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))render();}}catch(e){}}
@@ -430,8 +468,8 @@ document.addEventListener('keydown',e=>{const t=e.target;if(e.key==='Escape'&&['
   if(['INPUT','TEXTAREA','SELECT'].includes(t.tagName)||t.isContentEditable||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||e.repeat)return;
   if(e.key==='/'){e.preventDefault();$('searchBox')?.focus();return;}
   if(e.code==='KeyN'){e.preventDefault();$('notes')?.focus();return;}
-  const prioMap={Digit4:'High',Digit5:'Medium',Digit6:'Low',Digit0:''};
-  if(Object.prototype.hasOwnProperty.call(prioMap,e.code)){e.preventDefault();setPriority(prioMap[e.code]);return;}
+  const rm=/^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+  if(rm){e.preventDefault();decide('Interested',Number(rm[1]));return;}
   const a=Object.keys(keys).find(a=>keys[a].includes(e.code));if(a&&keyActions[a]){e.preventDefault();keyActions[a]();}});
 window.addEventListener('beforeunload',e=>{if(saveBusy||saveQueue.length||failed.length){e.preventDefault();e.returnValue='';}});
 try{const s=localStorage.getItem('sort');if(s&&[...$('sort').options].some(o=>o.value===s))$('sort').value=s;}catch(e){}

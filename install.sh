@@ -41,6 +41,8 @@ if [ "$(uname -s)" = "Darwin" ]; then
   <true/>
   <key>KeepAlive</key>
   <true/>
+  <key>ThrottleInterval</key>
+  <integer>1</integer>
 </dict>
 </plist>
 EOF

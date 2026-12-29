@@ -2496,6 +2496,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, clear_errors(conn))
                 finally:
                     conn.close()
+            if self.path == '/api/restart':
+                # Send 200 first, then exit cleanly so macOS LaunchAgent (KeepAlive) respawns the server.
+                self._send(200, {'ok': True, 'restarting': True})
+                def _restart():
+                    time.sleep(0.15)
+                    os._exit(0)
+                threading.Thread(target=_restart, daemon=True).start()
+                return
             if self.path == '/api/vault/queue':
                 conn = db()
                 try:

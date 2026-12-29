@@ -25,7 +25,7 @@ input[type=search]{flex:1;min-width:190px;background:var(--bg);color:var(--text)
 .miyo-tag.papers{background:#1e3a5f;color:#bfdbfe}.miyo-tag.concepts{background:#3b1f47;color:#e9d5ff}.miyo-tag.claims{background:#14532d;color:#bbf7d0}.miyo-tag.open-problems{background:#78350f;color:#fde68a}
 @media(max-width:600px){.numbers{grid-template-columns:repeat(2,1fr)}.buttons{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
-<div class="toolbar"><h1>Scholar Research Reviewer</h1><span class="toolbar"><span id="behind" class="behind"></span><span id="stats" class="muted">Loading...</span><button class="settings-btn" id="themeBtn" onclick="toggleTheme()" style="cursor:pointer;font:inherit">☀️</button><a class="settings-btn" href="/settings" title="Choose researchers to follow">⚙ Settings</a></span></div>
+<div class="toolbar"><h1>Scholar Research Reviewer</h1><span class="toolbar"><span id="behind" class="behind"></span><span id="stats" class="muted">Loading...</span><button class="settings-btn" id="reloadAppBtn" onclick="reloadApp()" style="cursor:pointer;font:inherit" title="Restart server and reload app">⟳ Reload app</button><button class="settings-btn" id="themeBtn" onclick="toggleTheme()" style="cursor:pointer;font:inherit">☀️</button><a class="settings-btn" href="/settings" target="_self" title="Choose researchers to follow">⚙ Settings</a></span></div>
 <div class="panel" id="setup" hidden>
   <h2 style="margin-top:0">Step 1 · Connect Gmail</h2>
   <p>Put your Gmail address and a Gmail <b>app password</b> under <code>[gmail]</code> in <code>config.ini</code> (see README.md), then refresh this page.</p><p class="muted">No Gmail? You can still follow researchers through OpenAlex: click <a href="/settings">⚙ Settings</a> at the top.</p>
@@ -360,6 +360,15 @@ async function captureZotero(){
     if(btn)btn.disabled=false;
   }}
 function exportList(fmt){window.open('/api/export?format='+encodeURIComponent(fmt)+'&filter='+encodeURIComponent($('filter').value),'_blank','noopener');}
+async function reloadApp(){
+  const btn=$('reloadAppBtn');if(btn){btn.disabled=true;btn.textContent='⟳ Reloading…';}
+  try{await api('/api/restart',{});}catch(e){}
+  for(let i=0;i<25;i++){
+    await new Promise(r=>setTimeout(r,350));
+    try{const r=await fetch('/api/config',{cache:'no-store'});if(r.ok){location.reload();return;}}catch(e){}
+  }
+  location.reload();
+}
 let cfg={configured:true,vaultReady:false,zoteroReady:false},lastJob=null;
 async function loadConfig(){
   try{cfg=await api('/api/config');}catch(e){return;}

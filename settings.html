@@ -37,7 +37,7 @@ dialog::backdrop{background:rgba(0,0,0,.55)}dialog .row{justify-content:flex-end
 pre.logbox{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;max-height:260px;font-size:12px;line-height:1.5;white-space:pre-wrap;color:var(--text)}
 .err-row{border-top:1px solid var(--line);padding:8px 0;font-size:13px}.err-row:first-child{border-top:0}
 </style></head><body><div class="wrap">
-<div class="toolbar"><h1>Settings</h1><span class="row"><button class="btn" id="themeBtn" onclick="toggleTheme()">☀️</button><a class="btn" href="/">← Back to papers</a></span></div>
+<div class="toolbar"><h1>Settings</h1><span class="row"><button class="btn" id="reloadAppBtn" onclick="reloadApp()" title="Restart server and reload app">⟳ Reload app</button><button class="btn" id="themeBtn" onclick="toggleTheme()">☀️</button><a class="btn" href="/">← Back to papers</a></span></div>
 
 <div class="panel">
   <h2>Researchers you follow</h2>
@@ -114,6 +114,15 @@ let follows=[],results=[],recent=[];  // recent: people followed on this visit, 
 // Dark / light mode (L by default), remembered in this browser and shared by the review and Settings pages.
 function setTheme(t){document.documentElement.dataset.theme=t;try{localStorage.setItem('theme',t);}catch(e){}
   const b=document.getElementById('themeBtn');if(b){b.textContent=t==='light'?'🌙':'☀️';b.title=(t==='light'?'Dark':'Light')+' mode';}}
+async function reloadApp(){
+  const btn=$('reloadAppBtn');if(btn){btn.disabled=true;btn.textContent='⟳ Reloading…';}
+  try{await api('/api/restart',{});}catch(e){}
+  for(let i=0;i<25;i++){
+    await new Promise(r=>setTimeout(r,350));
+    try{const r=await fetch('/api/config',{cache:'no-store'});if(r.ok){location.reload();return;}}catch(e){}
+  }
+  location.reload();
+}
 function toggleTheme(){setTheme(document.documentElement.dataset.theme==='light'?'dark':'light');}
 addEventListener('storage',e=>{if(e.key==='theme')setTheme(e.newValue==='light'?'light':'dark');});
 let shortcuts=[],listening=null;

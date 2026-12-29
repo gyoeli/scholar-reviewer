@@ -2145,10 +2145,21 @@ def capture_to_zotero(cfg, conn, data):
         cwd=vault,
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=240,
     )
     out = (proc.stdout or '').strip()
     err = (proc.stderr or '').strip()
+    # If Obsidian CLI briefly timed out on the final YAML verify after Extract Paper succeeded, retry once (idempotent).
+    if proc.returncode == 2 and 'timed out' in (out + err).lower() and 'obsidian' in (out + err).lower():
+        proc = subprocess.run(
+            [sys.executable, script, manifest, '--apply'],
+            cwd=vault,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        out = (proc.stdout or '').strip()
+        err = (proc.stderr or '').strip()
     if proc.returncode != 0:
         msg = (err or out or ('zotero_capture.py exited with code %d' % proc.returncode))
         raise RuntimeError(msg[:1200])
